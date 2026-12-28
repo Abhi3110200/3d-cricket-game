@@ -1,0 +1,14 @@
+{
+  "name": "box-cricket",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test frontend/tests/cricket.test.mjs",
+    "dev": "npm run dev -w frontend",
+    "build": "npm run build -w frontend",
+    "start": "npm run start -w frontend",
+    "typecheck": "npm run typecheck -w frontend"
+  }
+}
