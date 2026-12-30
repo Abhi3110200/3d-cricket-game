@@ -778,15 +778,17 @@ export default function Game() {
     const cupChampion = Boolean(isCup && tournament?.champion?.id === userTeam.id)
 
     return <main>
-        <header>
+        <header className="gameHeader">
             <div className="brand"><svg width="42" height="42" viewBox="0 0 44 44" aria-hidden="true"><path fill="currentColor" d="M7 3h34l-7 38H0z" /><path d="M8 27l9-15 7 5-10 14zm13 3 10-15m-21 15-3 5" stroke="#111524" strokeWidth="4" /><circle cx="31" cy="10" r="4" fill="#111524" /></svg>BOX<span>CRICKET</span></div>
             <div className="headerButtons">
+                <nav className="matchNav" aria-label="Match options">
                 <button aria-label="New Match" onClick={openNewMatchModal}><Swords /><span>New Match</span></button>
                 <Link href="/auction" className="navLinkBtn" aria-label="Live Player Auction"><Gavel size={18} /><span>Auction</span></Link>
                 <button aria-label="Match Scorecard" onClick={() => setShowCard(true)}><ClipboardList /><span>Scorecard</span></button>
                 <button aria-label="Career Stats" onClick={() => setShowCareer(true)}><Award /><span>Career</span></button>
                 {isCup && tournament && <button aria-label="Tournament Table" onClick={() => setSetupStep('bracket')}><LayoutGrid /><span>Table</span></button>}
                 <button aria-label="How to play" onClick={() => setPanel('rules')}><CircleHelp /><span>Rules</span></button>
+                </nav>
                 <button aria-label={`Switch stadium lighting (${stadium})`} title={`Stadium: ${stadium}`} onClick={cycleStadium}>{stadium === 'night' ? <Moon /> : stadium === 'sunset' ? <Sunset /> : <Sun />}</button>
                 <button aria-label={sound ? 'Mute sound' : 'Enable sound'} onClick={() => setSound(!sound)}>{sound ? <Volume2 /> : <VolumeX />}</button>
                 {!ready && !ended && phase !== 'break' && setupStep === 'none' && <button aria-label="Pause game" onClick={() => setPanel('pause')}><Pause /></button>}
@@ -929,11 +931,11 @@ export default function Game() {
 
         {/* Proper Fullscreen Welcome / Team Picker / 8-Team Bracket / Coin Toss Modal */}
         {setupStep !== 'none' && <div className="gameModalBackdrop">
-            <div className={'gameModal' + (setupStep === 'bracket' ? ' wide' : '')} role="dialog" aria-modal="true">
+            <div key={setupStep} className={'gameModal' + (setupStep === 'bracket' ? ' wide' : '')} role="dialog" aria-modal="true">
                 {setupStep === 'welcome' && <>
                     <small>Night Box Cricket · Full 2-Innings Match</small>
                     <h2>Choose Match Mode</h2>
-                    <p className="modalSub">Pick your overs, wear your team&apos;s real jersey, and battle through a full 2-innings match with live commentary & Super Over tie-breakers.</p>
+                    <p className="modalSub">Choose your match settings, then pick a mode.</p>
                     <div className="setupPicks">
                         <div className="oversPicker" role="group" aria-label="Match length">
                             <span>Overs:</span>
@@ -957,17 +959,17 @@ export default function Game() {
                         <button className="modeCard" onClick={() => pickFormat('quick')}>
                             <Swords className="cardIcon" />
                             <strong>Quick Match</strong>
-                            <span>Pick your team, flip the coin, and play a full 2-innings match.</span>
+                            <span>Pick a team and play two innings.</span>
                         </button>
                         <button className="modeCard featured" onClick={() => pickFormat('tournament')}>
                             <Trophy className="cardIcon" />
-                            <strong>8-Team Tournament (14 Matches)</strong>
-                            <span>Play all 7 teams twice (14 League Matches), then Top 4 battle in Qualifier 1, Qualifier 2, Eliminator 1 & Final!</span>
+                            <strong>8-Team Tournament</strong>
+                            <span>Play 14 league matches. The top four reach the playoffs.</span>
                         </button>
                         <Link href="/auction" className="modeCard auctionCard">
                             <Gavel className="cardIcon" />
-                            <strong>Live Mega & Mini Auction Hall</strong>
-                            <span>₹120 Cr purse · 15-player squad · Raise your paddle live against 7 AI franchises & retain stars!</span>
+                            <strong>Mega & Mini Auctions</strong>
+                            <span>Build a 15-player squad with ₹120 Cr.</span>
                         </Link>
                     </div>
                 </>}
