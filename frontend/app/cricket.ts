@@ -111,7 +111,55 @@ export function aimZoneLabel(line:number,length:number){
 }
 
 export type ShotDir=-1|0|1
-export type Shot={runs:number,wicket:boolean,label:string,direction:number,caught?:boolean,noBall?:boolean}
+export type Shot={runs:number,wicket:boolean,label:string,direction:number,caught?:boolean,noBall?:boolean,delivery?:DeliveryType}
+export type BallPlan={type:DeliveryType,line:number,length:number,pace:number}
+
+// Generate once per delivery so the read, bounce and scoring use the same ball.
+export function nextBall(previous?:DeliveryType, random=Math.random, spinOver=false):BallPlan{
+ const options:DeliveryType[]=['fast','fast','yorker','bouncer']
+ const pool:DeliveryType[]=spinOver?['spin']:options.filter(type=>type!==previous || type==='fast')
+ const type=pool[Math.floor(random()*pool.length)]
+ const length=deliveries[type].idealLength+(random()-.5)*(spinOver?.42:.18)
+ const line=spinOver?-.94+random()*1.24:(random()-.5)*(type==='yorker'?.65:1.55)
+ const pace=parseInt(deliveries[type].speed)-Math.floor(random()*12)
+ return {type,line,length,pace}
+}
+
+export function readBall({type,line,length}:BallPlan){
+ const turn=deliveries[type].turn/42
+ const finish=line+turn
+ const height=Math.max(9,Math.min(98,deliveries[type].bouncePeak*.82+(deliveries[type].idealLength-length)*78))
+ const onStumps=Math.abs(finish)<.4 && height<58
+ const lane:ShotDir=finish<-.28?-1:finish>.28?1:0
+ return {finish,height,onStumps,lane}
+}
+
+export function playStroke(ball:BallPlan,timing:number,dir:ShotDir,freeHit:boolean,grounded:boolean,window:number):Shot{
+ const {lane,onStumps,height}=readBall(ball)
+ const mistimed=Math.abs(timing-contact)/window
+ const across=Math.abs(lane-dir)
+ const name=height>60?'Pull':ball.length>.78?'Dig out':dir===-1?'Cover drive':dir===1?'Flick':'Straight drive'
+ const miss={runs:0,wicket:false,direction:lane,label:height>60?'Ducked under it':'Beaten outside the stumps'}
+ if(timing>=1.09 || mistimed>.33){
+  if(freeHit)return {...miss,label:'Free hit · Not out'}
+  return onStumps?{...miss,wicket:true,label:'Bowled!'}:miss
+ }
+ if(across===2 && !grounded && mistimed>.08){
+  return freeHit?{...miss,label:'Free hit · Not out'}:{...miss,wicket:true,caught:true,label:'Across the line · Caught!'}
+ }
+ const shot=swing(timing,dir,freeHit,grounded,window/(1+across*.32))
+ if(shot.wicket && !shot.caught && !onStumps)return miss
+ if(shot.wicket || !shot.runs)return shot
+ const cap=across===2?1:across===1?2:ball.length>.8?4:6
+ const runs=Math.min(cap,shot.runs)
+ return {...shot,runs,direction:dir,label:across?`Inside edge · ${runs}`:`${name} · ${runs}`}
+}
+
+export function releasePlan(type:DeliveryType,line:number,length:number,timing:number):BallPlan{
+ const error=timing-contact
+ return {type,line:Math.max(-1,Math.min(1,line+error*.85)),
+  length:Math.max(0,Math.min(1,length-error*.95)),pace:parseInt(deliveries[type].speed)}
+}
 export function swing(progress:number,aimDir?:ShotDir,freeHit=false,safeShot=false,windowMult=1):Shot{
  const delta=progress-contact
  const error=Math.abs(delta)/windowMult
@@ -136,37 +184,26 @@ export function swing(progress:number,aimDir?:ShotDir,freeHit=false,safeShot=fal
  return {runs:0,wicket:true,label:delta<0?'Too early!':'Too late!',direction:naturalDir,caught:false}
 }
 
-export function bowlDelivery(releaseProgress:number,delivery:DeliveryType,ballIndex:number,aimLine?:number,aimLength?:number,freeHit=false):Shot{
- const delta=releaseProgress-contact
- const profile=deliveries[delivery]
- const linePenalty=aimLine===undefined?0:Math.max(0,Math.abs(aimLine-profile.idealLine)-.42)*.14
- const lenPenalty=aimLength===undefined?0:Math.max(0,Math.abs(aimLength-profile.idealLength)-.26)*.12
- const error=Math.abs(delta)+linePenalty+lenPenalty
- const direction=aimLine!==undefined&&Math.abs(aimLine)>.15?Math.sign(aimLine):(ballIndex%2===0?1:-1)
- if(error<=.058){
-  if(freeHit)return {runs:0,wicket:false,label:'Free Hit · Dot Ball!',direction:0}
-  const isCatch=delivery==='bouncer'||(delivery!=='yorker'&&((aimLength!==undefined&&aimLength<.55)||ballIndex%2===1))
-  if(isCatch){
-   const label=delivery==='bouncer'?'Top edge · Caught!':delivery==='spin'?'Skied · Caught!':'Edged · Caught!'
-   return {runs:0,wicket:true,label,direction,caught:true}
-  }
-  const label=delivery==='yorker'?'Yorked! Bowled!':delivery==='spin'?'Turned! Bowled!':'Clean bowled!'
-  return {runs:0,wicket:true,label,direction:0,caught:false}
+export function bowlDelivery(timing:number,type:DeliveryType,ballIndex:number,line=deliveries[type].idealLine,length=deliveries[type].idealLength,freeHit=false,repeats=0,roll=Math.random()):Shot{
+ const ball=releasePlan(type,line,length,timing)
+ const {onStumps,lane,height}=readBall(ball)
+ const direction=lane || (ballIndex%2===0?1:-1)
+ const noBall=timing>=1.09
+ const profile=deliveries[type]
+ // A batter can anticipate repeated deliveries. Missing the intended length
+ // or serving a half-volley makes clean contact more likely.
+ const penalty=Math.abs(timing-contact)*1.6+Math.abs(ball.length-profile.idealLength)*.6+
+  Math.abs(ball.line-profile.idealLine)*.18+Math.min(3,repeats)*.055
+ const attack=roll+penalty
+ const edge=height>60 || !onStumps || (type!=='yorker' && ballIndex%2===1)
+ if(!noBall && !freeHit && attack<.23){
+  return {runs:0,wicket:true,caught:edge,direction,delivery:type,
+   label:edge?(height>60?'Top edge · Caught!':'Edged · Caught!'):type==='yorker'?'Yorked! Bowled!':'Clean bowled!'}
  }
- if(error<=.12){
-  return {runs:0,wicket:false,label:delivery==='bouncer'?'Duck! Dot ball':'Beaten! Dot ball',direction}
- }
- if(error<=.185){
-  return {runs:1,wicket:false,label:'Tight line · 1',direction}
- }
- if(error<=.245){
-  return {runs:2,wicket:false,label:'Loose · 2 runs',direction}
- }
- if(releaseProgress<1.09&&error<=.29){
-  return {runs:4,wicket:false,label:'Punished for 4!',direction}
- }
- const isNoBall=releaseProgress>=1.09
- return {runs:6,wicket:false,label:isNoBall?'NO BALL · 6 + 1 · FREE HIT!':'Wayward · 6!',direction:0,noBall:isNoBall}
+ const runs=attack<.55?0:attack<.86?1:attack<1.13?2:attack<1.44?4:6
+ const label=noBall?`No ball · ${runs} + 1 · Free hit`:runs===0?(height>60?'Ducked · Dot ball':'Defended · Dot ball'):
+  runs===6?'Launched for six!':runs===4?'Driven for four!':runs===2?'In the gap · 2':'Worked away · 1'
+ return {runs,wicket:false,label,direction,noBall,delivery:type}
 }
 
 // Shot.runs is the batter's score. The no-ball penalty belongs to the team.
@@ -203,8 +240,8 @@ export function commentary(shot:Shot|undefined,batTeam:string,bowlTeam:string,de
  if(shot.wicket&&shot.caught)return `EDGED AND TAKEN! Sharp catch by ${bowlTeam} off the ${delivery} delivery!`
  if(shot.wicket)return `TIMBER! ${bowlTeam} shatters the stumps — huge breakthrough!`
  if(shot.noBall)return `No ball! ${shot.runs} off the bat + 1 extra. Free hit next.`
- if(shot.runs===6)return `MASSIVE SIX! ${batTeam} launches it clean into the back 6-zone net!`
- if(shot.runs===4)return `CRACKED FOR FOUR! Races across the wide turf to the boundary wall!`
+ if(shot.runs===6)return `MASSIVE SIX! ${batTeam} sends it into the stands!`
+ if(shot.runs===4)return `CRACKED FOR FOUR! Races across the outfield and over the rope!`
  if(shot.runs===2)return `Good placement into the gap — ${batTeam} hustles back for two.`
  if(shot.runs===1)return `Tight bowling from ${bowlTeam}, just a single tucked away.`
  return `BEATEN! Golden dot ball from ${bowlTeam} — building pressure!`

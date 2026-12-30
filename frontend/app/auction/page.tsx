@@ -235,7 +235,7 @@ export default function AuctionPage(){
 
  return <main className="auctionPage">
   <header className="auctionHeader">
-   <div className="brand"><Gavel size={30}/>BOX<span>AUCTION HALL</span></div>
+   <div className="brand"><Gavel size={30}/>XI<span>AUCTION HALL</span></div>
    <div className="headerButtons">
     <Link href="/" className="navLinkBtn"><ArrowLeft size={16}/><span>Back to Match</span></Link>
     <button aria-label={sound?'Mute sound':'Enable sound'} onClick={()=>setSound(!sound)}>{sound?<Volume2/>:<VolumeX/>}</button>

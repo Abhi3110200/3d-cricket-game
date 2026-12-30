@@ -235,10 +235,8 @@ strong {
     position: relative
 }
 
-.arena.backdrop {
-    position: absolute;
-    inset: 0;
-    transform: translateZ(0)
+.arena.tracking ~ :is(.venue, .speedBadge, .cupTrack, .freeHitBadge, .streakBadge, .commentaryBar) {
+    visibility: hidden
 }
 
 .venue {

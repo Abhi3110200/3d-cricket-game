@@ -1,8 +1,83 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {score,swing,contact,bowlDelivery,bowlScore,buildInningsCard,createBracket,advanceBracket,emptyCareer,firstInningsScore,getBadges,getBatHand,getBowlArm,getFull15Squad,playerOfTheMatch,squads,teams,createTournament,recordTournamentMatch} from '../app/cricket.ts'
+import {boundaryFlight, followView, nearRope, terraceRise} from '../app/flight.ts'
+
+test('bowling boundaries stay on the same side of the pitch through the near rope',()=>{
+ for(const runs of [4,6])for(const side of [-1,0,1]){
+  let prev=boundaryFlight(0,runs,side,true)
+  assert.equal(prev.y,218)
+  for(let i=1;i<=200;i++){
+   const ball=boundaryFlight(i/200,runs,side,true)
+   assert.ok(ball.groundY>prev.groundY)
+   assert.ok((ball.x-prev.x)*side>=0)
+   assert.ok(Math.hypot(ball.x-prev.x,ball.y-prev.y)<18)
+   assert.ok(ball.h>=0)
+   prev=ball
+  }
+  for(const b of prev.bounces)assert.ok(b.y<nearRope(b.x))
+  assert.ok(prev.y>nearRope(prev.x)+(runs===6?70:0))
+ }
+})
+
+test('sixes land in the stands and fours bounce past the rope',()=>{
+ for(const side of [-1,0,1]){
+  const six=boundaryFlight(1,6,side)
+  assert.ok(six.y<157+terraceRise(six.x))
+  assert.equal(six.bounces.length,0)
+  const four=boundaryFlight(1,4,side)
+  assert.ok(four.y<193+terraceRise(four.x))
+  for(const bounce of four.bounces){
+   assert.ok(bounce.y>193+terraceRise(bounce.x))
+   assert.equal(boundaryFlight(bounce.t,4,side).h,0)
+  }
+ }
+})
+
+test('tracking keeps the ball in view on phones and desktop and resets at the crease',()=>{
+ for(const bowling of [true,false])for(const runs of [4,6])for(const side of [-1,0,1]){
+  for(let i=0;i<=100;i++){
+   const t=i/100
+   const {x,y,radius,groundY}=boundaryFlight(t,runs,side,bowling)
+   const cameraY=runs===4?groundY-(bowling?18:34):y
+   const [left,top,w,h]=followView(x,cameraY,t,runs,0,bowling)
+   for(const aspect of [.86,1.6,1200/550]){
+    const scale=Math.min(w/aspect,h)
+    assert.ok(Math.abs(x-left-w/2)+radius<scale*aspect/2)
+    assert.ok(Math.abs(y-top-h/2)+radius<scale/2)
+   }
+   if(i===100){
+    assert.ok(w<(bowling?540:420))
+    assert.deepEqual(followView(x,cameraY,t,runs,1,bowling),[0,0,1200,550])
+   }
+  }
+ }
+})
+import {nextBall,readBall,playStroke,releasePlan,score,swing,contact,bowlDelivery,bowlScore,buildInningsCard,createBracket,advanceBracket,emptyCareer,firstInningsScore,getBadges,getBatHand,getBowlArm,getFull15Squad,playerOfTheMatch,squads,teams,createTournament,recordTournamentMatch} from '../app/cricket.ts'
 import {AUCTION_CONFIG,buildAuctionPool,buildTeamRoster,maxSafeBid,retentionCost,toCustomSquad} from '../app/auction.ts'
 
+test('batters read line, bounce and turn before committing to a stroke',()=>{
+ const off={type:'fast',line:-.7,length:.58,pace:141}
+ const short={type:'bouncer',line:0,length:.22,pace:145}
+ const full={type:'yorker',line:0,length:.88,pace:140}
+ assert.equal(playStroke(off,contact,-1,false,false,1).runs,6)
+ assert.equal(playStroke(off,contact,1,false,false,1).runs,1)
+ assert.equal(playStroke(short,1.1,0,false,false,1).wicket,false)
+ assert.equal(playStroke(full,1.1,0,false,false,1).wicket,true)
+ assert.equal(playStroke(full,contact,0,false,false,1).runs,4)
+ assert.equal(readBall({...off,type:'spin'}).lane,0)
+ assert.ok(readBall(short).height>readBall(full).height)
+ assert.equal(nextBall('spin',()=>.99).type,'bouncer')
+ assert.equal(nextBall('spin',()=>.99,true).type,'spin')
+})
+test('bowling punishes predictable lengths and separates release from batter response',()=>{
+ const bowl=(repeat,roll)=>bowlDelivery(contact,'yorker',1,0,.88,false,repeat,roll)
+ assert.equal(bowl(0,.14).wicket,true)
+ assert.equal(bowl(3,.14).wicket,false)
+ assert.equal(bowl(0,.68).runs,1)
+ assert.equal(bowlDelivery(1.1,'fast',1,0,.58,false,0,.02).runs,1)
+ assert.ok(releasePlan('fast',0,.58,.95).length<.58)
+ assert.ok(releasePlan('fast',0,.58,.65).length>.58)
+})
 test('timing rewards accuracy on either side of contact',()=>{
  for(const sign of [-1,1]){
   assert.deepEqual([0,.09,.15,.21,.27].map(n=>swing(contact+sign*n).runs),[6,4,2,1,0])
@@ -23,8 +98,8 @@ test('two overs end the innings and the last ball can win',()=>{
  assert.equal(score(Array(12).fill(swing(.59))).finished,true)
  assert.equal(score(Array(12).fill(swing(.65))).won,true)
 })
-test('bowling perfect release takes a wicket and three wickets win immediately',()=>{
- const wicketBall=bowlDelivery(contact,'yorker',0)
+test('accurate yorker beats a mistimed stroke and three wickets win immediately',()=>{
+ const wicketBall=bowlDelivery(contact,'yorker',0,0,.88,false,0,.03)
  assert.equal(wicketBall.wicket,true)
  assert.equal(wicketBall.runs,0)
  const state=bowlScore([wicketBall,wicketBall,wicketBall])
@@ -32,27 +107,27 @@ test('bowling perfect release takes a wicket and three wickets win immediately',
  assert.equal(state.finished,true)
 })
 test('bowling mode loses if AI reaches target and wins if defended for 12 balls',()=>{
- const sixBall=bowlDelivery(1.1,'fast',0)
+ const sixBall=bowlDelivery(1.1,'fast',0,0,.58,false,0,.95)
  assert.equal(sixBall.runs,6)
  assert.equal(bowlScore(Array(4).fill(sixBall)).won,false)
  assert.equal(bowlScore(Array(4).fill(sixBall)).finished,true)
- const dotBall=bowlDelivery(contact+.09,'spin',1)
+ const dotBall=bowlDelivery(contact+.09,'spin',1,undefined,undefined,false,0,.12)
  assert.equal(dotBall.runs,0)
  assert.equal(dotBall.wicket,false)
  assert.equal(bowlScore(Array(12).fill(dotBall)).won,true)
  assert.equal(bowlScore(Array(12).fill(dotBall)).finished,true)
 })
 test('consecutive no-balls after five legal deliveries keep the same bowler and free hit',()=>{
- const dot=bowlDelivery(contact+.09,'fast',0)
- const nb=bowlDelivery(1.1,'fast',5)
- const repeat=bowlDelivery(1.1,'fast',6,undefined,undefined,true)
+ const dot=bowlDelivery(contact+.09,'fast',0,undefined,undefined,false,0,.12)
+ const nb=bowlDelivery(1.1,'fast',5,0,.58,false,0,.95)
+ const repeat=bowlDelivery(1.1,'fast',6,0,.58,true,0,.95)
  const shots=[...Array(5).fill(dot),nb,repeat]
  for(const state of [firstInningsScore(shots,6),score(shots,20,6),bowlScore(shots,20,6)]){
   assert.equal(state.left,1)
   assert.equal(state.finished,false)
   assert.equal(state.runs,14)
  }
- const free=bowlDelivery(contact,'yorker',7,undefined,undefined,repeat.noBall)
+ const free=bowlDelivery(contact,'yorker',7,undefined,undefined,repeat.noBall,0,.03)
  assert.equal(free.wicket,false)
  shots.push(free)
  assert.equal(firstInningsScore(shots,6).finished,true)
@@ -65,7 +140,7 @@ test('consecutive no-balls after five legal deliveries keep the same bowler and 
  assert.equal(card.batters[0].runs,12)
 })
 test('no-ball extra can win a chase without using a legal delivery',()=>{
- const nb=bowlDelivery(1.1,'fast',0)
+ const nb=bowlDelivery(1.1,'fast',0,0,.58,false,0,.95)
  assert.equal(score([nb],7,6).won,true)
  assert.equal(bowlScore([nb],7,6).finished,true)
  assert.equal(bowlScore([nb],7,6).left,6)
@@ -75,7 +150,7 @@ test('mistimed swings and bouncers can result in Caught dismissals',()=>{
  const batCatch=swing(contact+.28)
  assert.equal(batCatch.wicket,true)
  assert.equal(batCatch.caught,true)
- const bouncerCatch=bowlDelivery(contact,'bouncer',0)
+ const bouncerCatch=bowlDelivery(contact,'bouncer',0,undefined,undefined,false,0,.05)
  assert.equal(bouncerCatch.wicket,true)
  assert.equal(bouncerCatch.caught,true)
 })
@@ -146,9 +221,9 @@ test('Free Hit protects batter from wickets and late bowling release triggers No
  const safe=swing(1.1,0,true)
  assert.equal(safe.wicket,false)
  assert.equal(safe.runs,0)
- const noBall=bowlDelivery(1.1,'fast',0)
+ const noBall=bowlDelivery(1.1,'fast',0,0,.58,false,0,.95)
  assert.equal(noBall.noBall,true)
- const fhDot=bowlDelivery(contact,'yorker',0,0,.88,true)
+ const fhDot=bowlDelivery(contact,'yorker',0,0,.88,true,0,.02)
  assert.equal(fhDot.wicket,false)
 })
 test('Safe ground shot avoids catches and Career badges unlock on milestones',()=>{

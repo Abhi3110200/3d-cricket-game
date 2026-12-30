@@ -1,4 +1,5 @@
 'use client'
+import {boundaryFlight, flightTime, followView} from './flight'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Award, CircleHelp, ClipboardList, Gavel, LayoutGrid, Moon, Pause, Play, RotateCcw, Sun, Sunset, Swords, Trophy, Volume2, VolumeX, X } from 'lucide-react'
@@ -6,15 +7,18 @@ import {Batter,BatterFar,Bowler,BowlerBack} from './players'
 import { Fielders, getFielderSpots, Ground, Stumps } from './ground'
 import type { CustomSquad } from './auction'
 import {
-    aimZoneLabel, bowlDelivery, bowlScore, buildInningsCard, commentary, contact, createTournament, deliveries, deliverySpeeds,
+    aimZoneLabel, bowlDelivery, bowlScore, buildInningsCard, commentary, contact, createTournament, deliveries, nextBall, playStroke, readBall, releasePlan, type BallPlan,
     difficultyConfig, emptyCareer, firstInningsScore, getBadges, getBatHand, getBowlArm, getFull15Squad, playerOfTheMatch,
-    recordTournamentMatch, score, squads, swing, teams, tournamentNextOpponent, tournamentStageLabel,
+    recordTournamentMatch, score, squads, teams, tournamentNextOpponent, tournamentStageLabel,
     type CareerStats, type DeliveryType, type Difficulty, type Format, type InningsCard, type Mode, type Shot, type ShotDir, type StadiumTheme, type Team, type Tournament
 } from './cricket'
 
 const windup = 840
 const aimDuration = 1260
-const hold = 1480
+const replayPause = 340
+const resetTime = 420
+const followsBall = (shot?: Shot) => Boolean(shot && (shot.runs > 0 || shot.caught))
+const resultDuration = (shot?: Shot) => followsBall(shot) ? flightTime(shot!.runs) + replayPause + resetTime : 1480
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 const deliveryList: DeliveryType[] = ['fast', 'yorker', 'bouncer', 'spin']
 type Phase = 'ready' | 'bowl' | 'aim' | 'deliver' | 'result' | 'break' | 'end'
@@ -38,42 +42,7 @@ function evalArc(u: number, h0: number, peak: number, h1: number) {
 }
 function hitTrajectory(t: number, runs: number, side: number): { x: number, y: number, groundY: number, h: number, radius: number, bounces: HitBounce[] } {
     const easeOut = (u: number) => 1 - (1 - u) * (1 - u)
-    if (runs === 6) {
-        if (t < .72) {
-            const u = t / .72
-            const x = 600 + side * u * 95
-            const groundY = 455 - u * 265
-            const h = evalArc(u, 34, 255, 48)
-            return { x, y: groundY - h, groundY, h, radius: 12 - 6.5 * u, bounces: [] }
-        }
-        const u = (t - .72) / .28
-        const x = 600 + side * (95 - u * 22)
-        const groundY = 190 + u * 44
-        const h = u < .64 ? evalArc(u / .64, 48, 36, 0) : evalArc((u - .64) / .36, 0, 22, 4)
-        return { x, y: groundY - h, groundY, h, radius: 5.5 + u * 1.1, bounces: [{ t: .9, x: 600 + side * 81, y: 218 }] }
-    }
-    if (runs === 4) {
-        const maxX = 435
-        const bounces: HitBounce[] = [
-            { t: .36, x: 600 + side * maxX * easeOut(.36 / .84), y: 455 - (.36 / .84) * 245 },
-            { t: .64, x: 600 + side * maxX * easeOut(.64 / .84), y: 455 - (.64 / .84) * 245 }
-        ]
-        if (t < .84) {
-            const u = t / .84
-            const x = 600 + side * maxX * easeOut(u)
-            const groundY = 455 - u * 245
-            let h = 0
-            if (t < .36) h = evalArc(t / .36, 34, 56, 0)
-            else if (t < .64) h = evalArc((t - .36) / .28, 0, 34, 0)
-            else h = evalArc((t - .64) / .20, 0, 18, 10)
-            return { x, y: groundY - h, groundY, h, radius: 12 - 6 * u, bounces }
-        }
-        const u = (t - .84) / .16
-        const x = 600 + side * (maxX - u * 46)
-        const groundY = 210 + u * 22
-        const h = evalArc(u, 10, 20, 0)
-        return { x, y: groundY - h, groundY, h, radius: 6 + u * .6, bounces }
-    }
+    if (runs >= 4) return boundaryFlight(t, runs, side)
     if (runs === 2) {
         const maxX = 325
         const pos = (k: number) => ({ x: 600 + side * maxX * easeOut(k), y: 455 - k * 195 })
@@ -89,7 +58,7 @@ function hitTrajectory(t: number, runs: number, side: number): { x: number, y: n
         else if (t < .72) h = evalArc((t - .40) / .32, 0, 40, 0)
         else if (t < .92) h = evalArc((t - .72) / .20, 0, 18, 0)
         else h = evalArc((t - .92) / .08, 0, 6, 0)
-        return { x, y: groundY - h, groundY, h, radius: 12 - 5.4 * t, bounces }
+        return { x, y: groundY - h, groundY, h, radius: 10.2 - 3.6 * t, bounces }
     }
     const maxX = 240
     const pos = (k: number) => ({ x: 600 + side * maxX * easeOut(k), y: 455 - k * 165 })
@@ -105,27 +74,13 @@ function hitTrajectory(t: number, runs: number, side: number): { x: number, y: n
     else if (t < .56) h = evalArc((t - .26) / .30, 0, 30, 0)
     else if (t < .80) h = evalArc((t - .56) / .24, 0, 14, 0)
     else h = evalArc((t - .80) / .20, 0, 5, 0)
-    return { x, y: groundY - h, groundY, h, radius: 12 - 4.8 * t, bounces }
+    return { x, y: groundY - h, groundY, h, radius: 10.2 - 3 * t, bounces }
 }
 
 function bowlHitTrajectory(t: number, runs: number, side: number): { x: number, y: number, groundY: number, h: number, radius: number, bounces: HitBounce[] } {
     const easeOut = (u: number) => 1 - (1 - u) * (1 - u)
-    const dir = side || 1
-    if (runs === 6) {
-        const x = 600 + dir * t * 120
-        const groundY = 235 + t * 280
-        const h = evalArc(t, 18, 220, 90)
-        return { x, y: groundY - h, groundY, h, radius: 5.2 + t * 7.2, bounces: [] }
-    }
-    if (runs === 4) {
-        const maxX = 430
-        const pos = (k: number) => ({ x: 600 + dir * maxX * easeOut(k), y: 235 + k * 235 })
-        const bounces: HitBounce[] = [{ t: .34, ...pos(.34) }, { t: .66, ...pos(.66) }]
-        const x = 600 + dir * maxX * easeOut(t)
-        const groundY = 235 + t * 235
-        const h = t < .34 ? evalArc(t / .34, 18, 44, 0) : t < .66 ? evalArc((t - .34) / .32, 0, 28, 0) : evalArc((t - .66) / .34, 0, 14, 4)
-        return { x, y: groundY - h, groundY, h, radius: 5.2 + t * 5.4, bounces }
-    }
+    const dir = side
+    if (runs >= 4) return boundaryFlight(t, runs, side, true)
     const maxX = runs === 2 ? 310 : 220
     const pos = (k: number) => ({ x: 600 + dir * maxX * easeOut(k), y: 235 + k * (runs === 2 ? 185 : 135) })
     const bounces: HitBounce[] = [{ t: .32, ...pos(.32) }, { t: .64, ...pos(.64) }, { t: .88, ...pos(.88) }]
@@ -135,29 +90,50 @@ function bowlHitTrajectory(t: number, runs: number, side: number): { x: number, 
     return { x, y: groundY - h, groundY, h, radius: 5.2 + t * 3.6, bounces }
 }
 
-function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowlerLeft, aimLine, aimLength, catchSpot, phase, elapsed, duration, shot, impact }: { batColor:string,bowlColor:string,mode: Mode, delivery: DeliveryType, bowlSide: 'left' | 'right', batterLeft: boolean, bowlerLeft: boolean, aimLine: number, aimLength: number, catchSpot: { x: number, y: number } | null, phase: Phase, elapsed: number, duration: number, shot: Shot | undefined, impact: number }) {
+function Arena({ ball, stadium, batColor,bowlColor,mode, bowlSide, batterLeft, bowlerLeft, catchSpot, phase, elapsed, duration, shot, impact }: { ball:BallPlan, stadium:StadiumTheme, batColor:string,bowlColor:string,mode: Mode, bowlSide: 'left' | 'right', batterLeft: boolean, bowlerLeft: boolean, catchSpot: { x: number, y: number } | null, phase: Phase, elapsed: number, duration: number, shot: Shot | undefined, impact: number }) {
     const isBowl = mode === 'bowl'
-    const profile = isBowl ? deliveries[delivery] : deliveries.fast
+    const read = readBall(ball)
     const struck = phase === 'result'
     const inFlight = phase === 'deliver' || (phase === 'bowl' && elapsed >= windup)
     const progress = struck ? impact : phase === 'deliver' ? elapsed / duration : phase === 'bowl' ? (elapsed - windup) / duration : -1
     const release = struck || phase === 'deliver' ? 1 : phase === 'aim' ? clamp(elapsed / (aimDuration * contact)) : phase === 'bowl' ? clamp(elapsed / windup) : 0
     const follow = struck ? 1 : phase === 'deliver' ? clamp(elapsed / 480) : phase === 'bowl' && elapsed > windup ? clamp((elapsed - windup) / 480) : 0
     const fielderAlert = phase === 'bowl' || phase === 'aim' ? release : struck || phase === 'deliver' ? 1 : 0
-    const p = clamp(progress / contact)
-    const travel = struck ? clamp(elapsed / 1220) : 0
+    const p = struck ? 1 : clamp(progress / contact)
+    const flight = flightTime(shot?.runs ?? 0)
+    const travel = struck ? clamp(elapsed / flight) : 0
+    const reset = clamp((elapsed - flight - replayPause) / resetTime)
     const hit = Boolean(struck && shot && !shot.wicket && shot.runs > 0)
     const caught = Boolean(struck && shot && shot.wicket && shot.caught)
     const dotMiss = Boolean(struck && shot && !shot.wicket && shot.runs === 0)
     const side = shot?.direction ?? 0
-    const swingAngle = struck && (impact < 1.09 || isBowl) ? Math.min(1, elapsed / 145) : 0
-    const angle = 32 + (struck ? Math.sin(swingAngle * Math.PI * .72) * (dotMiss ? 72 : 119) * (1 - clamp((elapsed - 370) / 470)) : inFlight ? p * 18 : 0)
+    // Begin the downswing before contact, with a flatter bat for the pull.
+    const downswing = clamp((p - .83) / .17)
+    const batAtContact = 193 - read.height * .95
+    const followThrough = (dotMiss ? 10 : 76) * clamp(elapsed / 240)
+    const angle = struck ? 32 + (batAtContact - 32 + followThrough) * (1 - clamp((elapsed - 340) / 470))
+        : inFlight ? 32 + 18 * p + (batAtContact - 50) * downswing ** 2 : 32
 
-    const targetPt = pitchTargetCoords(aimLine, aimLength)
-    const bowlPitchAt = isBowl ? (.28 + aimLength * .54) : profile.pitchAt
-    const hitState = hit ? (isBowl ? bowlHitTrajectory(travel, shot!.runs, side) : hitTrajectory(travel, shot!.runs, side)) : null
-    const trail1 = hit && travel > .03 ? (isBowl ? bowlHitTrajectory(Math.max(0, travel - .028), shot!.runs, side) : hitTrajectory(Math.max(0, travel - .028), shot!.runs, side)) : null
-    const trail2 = hit && travel > .06 ? (isBowl ? bowlHitTrajectory(Math.max(0, travel - .056), shot!.runs, side) : hitTrajectory(Math.max(0, travel - .056), shot!.runs, side)) : null
+    const targetPt = pitchTargetCoords(ball.line, ball.length)
+    const bowlPitchAt = isBowl ? .28 + ball.length * .54 : .29 + ball.length * .61
+    const hand = batterLeft ? -1 : 1
+    const contactX = 600 + read.finish * (isBowl ? 16 : hand * 44)
+    const footwork = (struck ? 1 - clamp((elapsed - 370) / 400) : p * p)
+    const shift = ((contactX - 600) - hand * (isBowl ? 13 : 28)) * footwork
+    const contactHeight = read.height * (isBowl ? .48 : 1)
+    const contactY = (isBowl ? 236 : 455) - contactHeight
+    const contactGround = isBowl ? 236 : 455
+    const pitchX = isBowl ? targetPt.x : 600 + ball.line * hand * 35
+    const pitchY = isBowl ? targetPt.y : 246 + 209 * bowlPitchAt
+    const trajectory = (time: number) => {
+        const path = isBowl ? bowlHitTrajectory(time, shot!.runs, side) : hitTrajectory(time, shot!.runs, side)
+        const blend = (1 - clamp(time / .25)) ** 2
+        const offsetY = (contactY - (isBowl ? 218 : 421)) * blend
+        return { ...path, x: path.x + (contactX - 600) * blend, y: path.y + offsetY, h: path.h - offsetY }
+    }
+    const hitState = hit ? trajectory(travel) : null
+    const trail1 = hit && travel > .03 ? trajectory(travel - .028) : null
+    const trail2 = hit && travel > .06 ? trajectory(travel - .056) : null
 
     let x = 600, y = 421, groundY = 455, radius = 10, heightAboveGround = 34
     let catcherPt: { x: number, y: number, handY: number } | null = null
@@ -171,53 +147,51 @@ function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowler
         const handH = 86 * nearest.s
         catcherPt = { x: tx, y: ty, handY: ty - handH }
         const u = Math.min(1, travel / .62)
-        const startGroundY = isBowl ? 236 : 455
-        const startH = isBowl ? 18 : 34
-        x = 600 + (tx - 600) * u
+        const startGroundY = contactGround
+        const startH = contactHeight
+        x = contactX + (tx - contactX) * u
         groundY = startGroundY + (ty - startGroundY) * u
         heightAboveGround = u < 1 ? evalArc(u, startH, 175, handH) : handH + Math.sin(travel * 14) * 2.5
         y = groundY - heightAboveGround
         radius = (isBowl ? 5.4 : 10) * (1 - u) + (6.8 * nearest.s + 2.2) * u
     } else if (hitState) {
-        x = hitState.x; y = hitState.y; groundY = hitState.groundY; radius = isBowl ? hitState.radius : hitState.radius * .86; heightAboveGround = hitState.h
-    } else if (isBowl) {
-        const releaseX = bowlSide === 'left' ? (bowlerLeft ? 536 : 573) : (bowlerLeft ? 628 : 665)
-        const spinTurn = p > bowlPitchAt ? ((p - bowlPitchAt) / (1 - bowlPitchAt)) * profile.turn * .7 : 0
-        const endX = 600 + aimLine * 16 - spinTurn
+        x = hitState.x; y = hitState.y; groundY = hitState.groundY; radius = hitState.radius; heightAboveGround = hitState.h
+    } else {
+        const releaseX = isBowl ? (bowlSide === 'left' ? (bowlerLeft ? 536 : 573) : (bowlerLeft ? 628 : 665)) : bowlerLeft ? 580 : 620
         if (p < bowlPitchAt) {
             const u = p / bowlPitchAt
-            x = releaseX + (targetPt.x - releaseX) * u
-            groundY = 468 + (targetPt.y - 468) * u
-            heightAboveGround = evalArc(u, 167, 172, 0)
+            x = releaseX + (pitchX - releaseX) * u
+            const startY = isBowl ? 468 : 246
+            groundY = startY + (pitchY - startY) * u
+            heightAboveGround = evalArc(u, isBowl ? 167 : 100, isBowl ? 144 : 90, 0)
         } else {
             const u = (p - bowlPitchAt) / (1 - bowlPitchAt)
-            x = targetPt.x + (endX - targetPt.x) * u + (dotMiss ? travel * 18 : 0)
-            groundY = targetPt.y + (236 - targetPt.y) * u - (dotMiss ? travel * 28 : 0)
-            heightAboveGround = evalArc(u, 0, profile.bouncePeak * .58, dotMiss ? 12 : 18)
+            x = pitchX + (contactX - pitchX) * u
+            groundY = pitchY + (contactGround - pitchY) * u
+            heightAboveGround = u * contactHeight + 4 * u * (1 - u) * contactHeight * .52
+            if (struck) {
+                const through = clamp(elapsed / 160)
+                groundY += through * (isBowl ? -6 : 61)
+                if (shot?.wicket) x += (600 - x) * through
+                else if (dotMiss) x += through * (read.finish < 0 ? -36 : 36)
+            }
         }
         y = groundY - heightAboveGround
-        radius = 10.4 - p * 5.2
-    } else {
-        const bowlX = bowlerLeft ? (580 + 20 * p) : (620 - 20 * p)
-        const bowlGroundY = 246 + p * 209
-        const bowlHeight = p < .62 ? evalArc(p / .62, 100, 110, 0) : evalArc((p - .62) / .38, 0, 48, 34)
-        x = bowlX
-        groundY = bowlGroundY
-        y = bowlGroundY - bowlHeight + clamp((progress - contact) / .29) * 85
-        heightAboveGround = Math.max(0, groundY - y)
-        radius = 4.8 + p * 5.4
+        radius = isBowl ? 10.4 - p * 5.2 : 4.8 + p * 5.4
     }
 
     const shadowScale = 1 + heightAboveGround / 220
     const shadowOpacity = Math.max(.08, .48 - heightAboveGround / 300)
-    const spin = hit ? travel * 680 : p * (delivery === 'spin' && isBowl ? 760 : 420)
-    const pitchDustX = isBowl ? targetPt.x : 608
-    const pitchDustY = isBowl ? targetPt.y : 375
+    const spin = hit ? travel * 680 : p * (ball.type === 'spin' ? 760 : 420)
+    const pitchDustX = pitchX
+    const pitchDustY = pitchY
     const bounceDust = !struck && p > bowlPitchAt - .01 && p < bowlPitchAt + .24 ? (p - (bowlPitchAt - .01)) / .25 : 0
-    const ballOpacity = hit || dotMiss ? 1 - clamp((travel - .92) / .08) : 1
+    const ballOpacity = hit || caught ? 1 - clamp((elapsed - flight - 90) / 220) : 1 - clamp((travel - .92) / .08)
+    const cameraY = hitState && shot!.runs < 6 ? groundY - (isBowl ? 18 : 34) : y
+    const view = hit || caught ? followView(x, cameraY, travel, shot!.runs, reset, isBowl) : [0, 0, 1200, 550]
     const showTarget = isBowl && phase !== 'end' && phase !== 'result' && phase !== 'break'
 
-    return <svg className="arena" viewBox="0 0 1200 550" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    return <svg className={hit || caught ? "arena tracking" : "arena"} viewBox={view.join(" ")} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
             <radialGradient id="ballLeather" cx="34%" cy="30%" r="68%">
                 <stop offset="0" stopColor="#ff9e9e" />
@@ -237,11 +211,13 @@ function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowler
             </radialGradient>
         </defs>
 
+        <Ground hideBattingGuides={isBowl} batColor={batColor} bowlColor={bowlColor}
+            cheer={Boolean(hit && shot && shot.runs >= 4 && travel > .82)} theme={stadium} />
         <Fielders color={bowlColor} alert={fielderAlert} ballX={catcherPt ? catcherPt.x : x} ballY={catcherPt ? catcherPt.y : groundY} hit={hit} wicket={Boolean(struck && shot?.wicket)} caught={caught} travel={travel} cameraMode={mode} />
 
         {isBowl ? <>
             <Stumps broken={Boolean(struck && shot?.wicket && !shot?.caught)} elapsed={elapsed} x={600} y={235} scale={.48} />
-            <BatterFar color={batColor} angle={angle} leftHanded={batterLeft} />
+            <BatterFar shift={shift} color={batColor} angle={angle} leftHanded={batterLeft} />
         </> : <>
             <Bowler color={bowlColor} phase={release} follow={follow} leftArm={bowlerLeft} />
         </>}
@@ -253,7 +229,7 @@ function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowler
             <path d={`M${-targetPt.rx - 6} 0h6M${targetPt.rx} 0h6M0 ${-targetPt.ry - 4}v4M0 ${targetPt.ry}v4`} stroke="#c6fa50" strokeWidth="1.6" />
             <g transform={`translate(${targetPt.rx + 12} 4)`}>
                 <rect x="-4" y="-11" width="88" height="16" rx="4" fill="#090f1ecc" stroke="#c6fa5066" strokeWidth="1" />
-                <text x="40" y="0" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#d9f99d" letterSpacing=".8">{aimZoneLabel(aimLine, aimLength)}</text>
+                <text x="40" y="0" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#d9f99d" letterSpacing=".8">{aimZoneLabel(ball.line, ball.length)}</text>
             </g>
         </g>}
 
@@ -276,7 +252,7 @@ function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowler
             <Stumps broken={false} elapsed={0} x={600} y={516} scale={1} />
             <BowlerBack color={bowlColor} phase={release} follow={follow} bowlSide={bowlSide} leftArm={bowlerLeft} />
         </> : <>
-            <Batter color={batColor} angle={angle} leftHanded={batterLeft} />
+            <Batter shift={shift} color={batColor} angle={angle} leftHanded={batterLeft} />
             <Stumps broken={Boolean(struck && shot?.wicket && !shot?.caught)} elapsed={elapsed} />
         </>}
 
@@ -284,12 +260,13 @@ function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowler
             <circle r={10 + (travel - .62) * 120} fill="none" stroke="#c6fa50" strokeWidth="2.8" />
         </g>}
 
-        {progress >= 0 && travel < 1 && <g opacity={ballOpacity}>
-            <ellipse cx={x} cy={groundY} rx={radius * 1.45 * shadowScale} ry={radius * .42 * shadowScale} fill="#0a0f18" opacity={shadowOpacity} />
+        {progress >= 0 && ballOpacity > 0 && <g opacity={ballOpacity}>
+            {!(shot?.runs === 6 && hit && travel > .68) && <ellipse cx={x} cy={groundY} rx={radius * 1.45 * shadowScale} ry={radius * .42 * shadowScale} fill="#0a0f18" opacity={shadowOpacity} />}
+            {hit && travel < 1 && trail2 && trail1 && <path d={`M${trail2.x} ${trail2.y}Q${trail1.x} ${trail1.y} ${x} ${y}`} stroke="#fff4c2" strokeOpacity=".7" strokeWidth={radius*.8} fill="none" strokeLinecap="round"/>}
             {trail2 && <circle cx={trail2.x} cy={trail2.y} r={trail2.radius * .68} fill="#e11d48" opacity=".1" />}
             {trail1 && <circle cx={trail1.x} cy={trail1.y} r={trail1.radius * .84} fill="#e11d48" opacity=".2" />}
             <g transform={`translate(${x} ${y})`}>
-                <circle r={radius} fill="url(#ballLeather)" />
+                <circle r={radius} fill="url(#ballLeather)" stroke={hit ? "#fff5dc" : "none"} strokeWidth="1.2" />
                 <g transform={`rotate(${spin})`}>
                     <path d={`M${-radius * .78} ${-radius * .45}Q0 ${radius * .15} ${radius * .78} ${radius * .45}`} stroke="#f8fafc" strokeWidth={Math.max(1.1, radius * .15)} strokeDasharray="2.2 1.6" fill="none" opacity=".88" />
                     <path d={`M${-radius * .72} ${-radius * .56}Q0 ${radius * .04} ${radius * .72} ${radius * .34}`} stroke="#fde68a" strokeWidth={Math.max(.7, radius * .08)} strokeDasharray="2.2 1.6" fill="none" opacity=".55" />
@@ -298,7 +275,7 @@ function Arena({ batColor,bowlColor,mode, delivery, bowlSide, batterLeft, bowler
             </g>
         </g>}
 
-        {hit && elapsed < 280 && <g transform={isBowl ? 'translate(596 224) scale(.6)' : 'translate(600 420)'} opacity={1 - elapsed / 280}>
+        {hit && elapsed < 280 && <g transform={`translate(${contactX} ${contactY}) scale(${isBowl ? .6 : 1})`} opacity={1 - elapsed / 280}>
             <circle r={12 + travel * 78} fill="url(#impactGlow)" />
             <circle r={8 + travel * 56} fill="none" stroke="#fff9c4" strokeWidth="2.5" opacity=".7" />
         </g>}
@@ -335,6 +312,8 @@ export default function Game() {
     const [firstInnCard, setFirstInnCard] = useState<InningsCard | null>(null)
     const [mode, setMode] = useState<Mode>('bat')
     const [shotDir, setShotDir] = useState<ShotDir>(0)
+    const [incoming, setIncoming] = useState<BallPlan>({type:'fast',line:0,length:.58,pace:145})
+    const [bowled, setBowled] = useState<BallPlan | null>(null)
     const [delivery, setDelivery] = useState<DeliveryType>('fast')
     const [bowlSide, setBowlSide] = useState<'left' | 'right'>('left')
     const [aimLine, setAimLine] = useState(deliveries.fast.idealLine)
@@ -363,8 +342,10 @@ export default function Game() {
     const totalBalls = totalOvers * 6
     const maxWickets = superOver ? 2 : Math.min(5, oversLimit + 1)
     const diff = difficultyConfig[difficulty]
-    const baseDuration = isBowl ? deliveries[delivery].duration : deliverySpeeds[(history.length - (phase === 'result' ? 1 : 0)) % deliverySpeeds.length]
-    const duration = Math.round(baseDuration * diff.speedMult)
+    const ball = isBowl ? ((phase === 'deliver' || phase === 'result') && bowled ? bowled :
+        {type:delivery,line:aimLine,length:aimLength,pace:parseInt(deliveries[delivery].speed)}) : incoming
+    const profile = deliveries[ball.type]
+    const duration = Math.round(profile.duration * parseInt(profile.speed) / ball.pace * diff.speedMult)
     const inn1 = firstInningsScore(history, totalBalls, maxWickets)
     const inn2 = dynamicTarget !== null ? (isBowl ? bowlScore(history, dynamicTarget, totalBalls, maxWickets) : score(history, dynamicTarget, totalBalls, maxWickets)) : null
     const runs = innings === 1 ? inn1.runs : (inn2?.runs ?? 0)
@@ -413,7 +394,7 @@ export default function Game() {
     const countedShots = currentOver.filter(shot => !shot.noBall)
     const noBalls = currentOver.length - countedShots.length
     const liveCommentary = commentary(last, battingTeam.code, bowlingTeam.code, delivery)
-    const speedKmh = isBowl ? deliveries[delivery].speed : `${Math.round(166 - (duration - 1150) * .055)} km/h`
+    const speedKmh = `${ball.pace} km/h`
     let sixStreak = 0
     for (let i = history.length - 1; i >= 0 && history[i].runs === 6; i--)sixStreak++
     let wicketStreak = 0
@@ -427,7 +408,7 @@ export default function Game() {
         setDelivery(d); setAimLine(deliveries[d].idealLine); setAimLength(deliveries[d].idealLength)
     }
     function updateAimFromPointer(e: React.PointerEvent<HTMLDivElement>) {
-        if (!isBowl || phase === 'deliver' || phase === 'end' || phase === 'break' || setupStep !== 'none' || !fieldRef.current) return
+        if (!isBowl || phase !== 'ready' || setupStep !== 'none' || !fieldRef.current) return
         const rect = fieldRef.current.getBoundingClientRect()
         const sc = Math.max(rect.width / 1200, rect.height / 550)
         const svgX = (e.clientX - rect.left - (rect.width - 1200 * sc) / 2) / sc
@@ -506,9 +487,9 @@ export default function Game() {
         sGain.gain.exponentialRampToValueAtTime(.001, now + .045)
         snap.connect(filter).connect(sGain).connect(ctx.destination); snap.start(now); snap.stop(now + .05)
 
-        const bounceTimes = r === 6 ? [.72, .90] : r === 4 ? [.36, .64, .84] : r === 2 ? [.40, .72] : [.26, .56]
+        const bounceTimes = r === 6 ? [] : r === 4 ? [.31, .55, .72, .84] : r === 2 ? [.40, .72] : [.26, .56]
         bounceTimes.forEach((bt, idx) => {
-            const at = now + bt * 1.22
+            const at = now + bt * flightTime(r) / 1000
             const thud = ctx.createOscillator(), tGain = ctx.createGain()
             thud.type = 'sine'
             thud.frequency.setValueAtTime(145 - idx * 20, at)
@@ -529,7 +510,10 @@ export default function Game() {
 
     function begin(nextMode: Mode = mode) {
         locked.current = false; pendingShot.current = null; setElapsed(0); setPhase(nextMode === 'bowl' ? 'aim' : 'bowl')
-        if (nextMode === 'bat' && history.length > 0 && !freeHit && Math.random() < .15) setFreeHit(true)
+        if (nextMode === 'bat') {
+            const overNumber = phase === 'result' ? Math.floor(legalBalls / 6) : 0
+            setIncoming(nextBall(incoming.type, Math.random, overNumber % 2 === 1))
+        }
     }
     function cycleStadium() {
         setStadium(s => s === 'night' ? 'sunset' : s === 'sunset' ? 'day' : 'night')
@@ -588,13 +572,14 @@ export default function Game() {
         setMode(chosenMode)
         setSetupStep('none')
         playSfx('start')
-        begin(chosenMode)
+        if (chosenMode === 'bat') begin(chosenMode)
     }
     function startSecondInnings() {
         const nextMode: Mode = mode === 'bat' ? 'bowl' : 'bat'
         setMode(nextMode); setInnings(2); setFreeHit(false); setHistory([]); setElapsed(0); locked.current = false; pendingShot.current = null
         playSfx('start')
-        begin(nextMode)
+        if (nextMode === 'bat') begin(nextMode)
+        else setPhase('ready')
     }
     function resetCurrentMatch() {
         clearMatchState(); setTossState('call'); setSetupStep('toss')
@@ -634,14 +619,22 @@ export default function Game() {
     function strike(value: number) {
         if (locked.current) return
         locked.current = true; impact.current = value
-        const s = swing(value, shotDir, freeHit, safeShot, diff.windowMult)
+        const s = playStroke(incoming, value, shotDir, freeHit, safeShot, diff.windowMult)
+        if (batterLeft) s.direction *= -1
+        if (value < contact) {
+            pendingShot.current = s
+            return
+        }
         setFreeHit(false)
         commitShot(s)
     }
     function releaseBall(value: number) {
         if (locked.current) return
         locked.current = true; impact.current = value
-        pendingShot.current = bowlDelivery(value, delivery, history.length, aimLine, aimLength, freeHit)
+        let repeats = 0
+        for (let i = history.length - 1; i >= 0 && history[i].delivery === delivery; i--) repeats++
+        setBowled(releasePlan(delivery, aimLine, aimLength, value))
+        pendingShot.current = bowlDelivery(value, delivery, history.length, aimLine, aimLength, freeHit, repeats)
         playSfx('start'); setElapsed(0); setPhase('deliver')
     }
     function resolveDelivery() {
@@ -738,11 +731,19 @@ export default function Game() {
         let frame = 0, previous = performance.now(), t = elapsed
         const loop = (now: number) => {
             t += Math.min(55, now - previous); previous = now
+            if (phase === 'bowl' && pendingShot.current && t >= windup + duration * contact) {
+                const shot = pendingShot.current
+                pendingShot.current = null
+                setFreeHit(false)
+                commitShot(shot)
+                return
+            }
             if (phase === 'bowl' && t >= windup + duration * 1.09) { strike(1.1); return }
             if (phase === 'aim' && t >= aimDuration * 1.09) { releaseBall(1.1); return }
             if (phase === 'deliver' && t >= duration * contact) { resolveDelivery(); return }
-            if (phase === 'result' && t >= hold) {
+            if (phase === 'result' && t >= resultDuration(last)) {
                 if (inningsFinished) handleInningsEnd()
+                else if (isBowl) { setElapsed(0); setPhase('ready') }
                 else begin()
                 return
             }
@@ -754,7 +755,7 @@ export default function Game() {
     useEffect(() => {
         const key = (e: KeyboardEvent) => {
             if (e.repeat || panel || setupStep !== 'none' || showCard || showCareer) return
-            if (e.code === 'Space') { e.preventDefault(); play() }
+            if (e.code === 'Space' || (!isBowl && e.code === 'Backspace' && !e.altKey && !e.metaKey && !e.ctrlKey)) { e.preventDefault(); play() }
             if (!isBowl && e.code === 'ArrowLeft') { e.preventDefault(); setShotDir(-1) }
             if (!isBowl && e.code === 'ArrowUp') { e.preventDefault(); setShotDir(0) }
             if (!isBowl && e.code === 'ArrowRight') { e.preventDefault(); setShotDir(1) }
@@ -771,15 +772,15 @@ export default function Game() {
     const feedbackBad = last ? (isBowl ? !last.wicket && last.runs >= 4 : last.wicket) : false
     const feedbackHead = last ? (last.wicket ? (last.caught ? 'CAUGHT!' : isBowl ? 'WICKET!' : 'OUT') : last.noBall ? '+' + (last.runs + 1) : last.runs === 0 ? 'DOT' : '+' + last.runs) : ''
     const meterHint = isBowl
-        ? (ready ? 'Aim target on pitch & bowl' : phase === 'aim' ? 'Hit green to release!' : phase === 'deliver' ? 'Ball in flight…' : phase === 'break' ? 'Innings break' : ended ? 'Match complete' : last?.label ?? '')
-        : (ready ? 'Aim for the green' : phase === 'bowl' ? progress < 0 ? 'Get ready…' : progress < .69 ? 'Watch the ball' : 'Swing now!' : phase === 'break' ? 'Innings break' : ended ? 'Match complete' : last?.label ?? '')
-    const btnLabel = ready ? (isBowl ? 'Start bowling' : 'Start batting') : phase === 'break' ? (isBowl ? 'Start Batting' : 'Start Bowling') : ended ? 'Next' : phase === 'result' ? 'Next ball' : isBowl ? (phase === 'deliver' ? 'Delivering…' : 'Release') : (progress < 0 ? 'Get ready' : 'Swing')
-    const btnDisabled = setupStep !== 'none' || phase === 'result' || phase === 'deliver' || (phase === 'bowl' && progress < 0)
+        ? (ready ? 'Aim on pitch, then start' : phase === 'aim' ? 'Hit green to release!' : phase === 'deliver' ? 'Ball in flight…' : phase === 'break' ? 'Innings break' : ended ? 'Match complete' : last?.label ?? '')
+        : (ready ? 'Aim for the green' : phase === 'bowl' ? progress < 0 ? 'Get ready…' : locked.current ? 'Swing committed' : progress < .69 ? profile.name + ' · ' + aimZoneLabel(readBall(ball).finish,ball.length).split(' · ')[0] : 'Swing now!' : phase === 'break' ? 'Innings break' : ended ? 'Match complete' : last?.label ?? '')
+    const btnLabel = ready ? (isBowl ? 'Start run-up' : 'Start batting') : phase === 'break' ? (isBowl ? 'Start Batting' : 'Start Bowling') : ended ? 'Next' : phase === 'result' ? 'Result' : isBowl ? (phase === 'deliver' ? 'Delivering…' : 'Release') : (progress < 0 ? 'Get ready' : 'Swing')
+    const btnDisabled = setupStep !== 'none' || phase === 'result' || phase === 'deliver' || (phase === 'bowl' && (progress < 0 || locked.current))
     const cupChampion = Boolean(isCup && tournament?.champion?.id === userTeam.id)
 
     return <main>
         <header className="gameHeader">
-            <div className="brand"><svg width="42" height="42" viewBox="0 0 44 44" aria-hidden="true"><path fill="currentColor" d="M7 3h34l-7 38H0z" /><path d="M8 27l9-15 7 5-10 14zm13 3 10-15m-21 15-3 5" stroke="#111524" strokeWidth="4" /><circle cx="31" cy="10" r="4" fill="#111524" /></svg>BOX<span>CRICKET</span></div>
+            <div className="brand"><svg width="42" height="42" viewBox="0 0 44 44" aria-hidden="true"><path fill="currentColor" d="M7 3h34l-7 38H0z" /><path d="M8 27l9-15 7 5-10 14zm13 3 10-15m-21 15-3 5" stroke="#111524" strokeWidth="4" /><circle cx="31" cy="10" r="4" fill="#111524" /></svg>STADIUM<span>XI</span></div>
             <div className="headerButtons">
                 <nav className="matchNav" aria-label="Match options">
                 <button aria-label="New Match" onClick={openNewMatchModal}><Swords /><span>New Match</span></button>
@@ -792,7 +793,7 @@ export default function Game() {
                 <button aria-label={`Switch stadium lighting (${stadium})`} title={`Stadium: ${stadium}`} onClick={cycleStadium}>{stadium === 'night' ? <Moon /> : stadium === 'sunset' ? <Sunset /> : <Sun />}</button>
                 <button aria-label={sound ? 'Mute sound' : 'Enable sound'} onClick={() => setSound(!sound)}>{sound ? <Volume2 /> : <VolumeX />}</button>
                 {!ready && !ended && phase !== 'break' && setupStep === 'none' && <button aria-label="Pause game" onClick={() => setPanel('pause')}><Pause /></button>}
-                <button aria-label="Restart match" onClick={() => ready || ended ? resetCurrentMatch() : setPanel('reset')}><RotateCcw /></button>
+                <button aria-label="Restart match" onClick={() => (ready && !history.length && innings === 1) || ended ? resetCurrentMatch() : setPanel('reset')}><RotateCcw /></button>
             </div>
         </header>
         <div className="match">
@@ -828,19 +829,18 @@ export default function Game() {
             <div
                 ref={fieldRef}
                 className={'field' + (isBowl ? ' aimingField' : '')}
-                onPointerMove={updateAimFromPointer}
+                onPointerMove={e => { if (e.buttons === 1) updateAimFromPointer(e) }}
                 onPointerDown={e => {
                     if (e.button !== 0 || ended || setupStep !== 'none') return
                     if (isBowl) {
                         updateAimFromPointer(e)
                         // On touch devices, let tapping/dragging the pitch in 'ready' aim the target without accidentally starting the run-up
-                        if (e.pointerType === 'touch' && ready) return
+                        if (ready) return
                     }
                     play()
                 }}
             >
-                <svg className="arena backdrop" viewBox="0 0 1200 550" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><Ground hideBattingGuides={isBowl} batColor={battingTeam.color} bowlColor={bowlingTeam.color} cheer={Boolean(phase === 'result' && last && (last.runs >= 4 || last.wicket))} theme={stadium} /></svg>
-                <Arena batColor={battingTeam.color} bowlColor={bowlingTeam.color} mode={mode} delivery={delivery} bowlSide={bowlSide} batterLeft={batterLeft} bowlerLeft={bowlerLeft} aimLine={aimLine} aimLength={aimLength} catchSpot={catchSpotRef.current} phase={phase} elapsed={elapsed} duration={duration} impact={impact.current} shot={last} />
+                <Arena ball={ball} stadium={stadium} batColor={battingTeam.color} bowlColor={bowlingTeam.color} mode={mode} bowlSide={bowlSide} batterLeft={batterLeft} bowlerLeft={bowlerLeft} catchSpot={catchSpotRef.current} phase={phase} elapsed={elapsed} duration={duration} impact={impact.current} shot={last} />
                 <div className="venue"><i /> {superOver ? '⚡ SUPER OVER · ' : ''}{isCup && tournament ? `${tournamentStageLabel(tournament).toUpperCase()} · ${userTeam.code} VS ${opponent.code}` : `${userTeam.code} VS ${opponent.code} · ${isBowl ? 'BOWLING' : 'BATTING'}`}</div>
                 {setupStep === 'none' && !ended && phase !== 'break' && <div className="speedBadge">⚡ {speedKmh} · {strikerName} ({strikerHand}) vs {bowlerName} ({bowlerArm})</div>}
                 {freeHit && setupStep === 'none' && !ended && phase !== 'break' && <div className="freeHitBadge">🚨 FREE HIT · {isBowl ? 'NO WICKET POSSIBLE' : 'SWING FOR 6 — SAFE!'}</div>}
@@ -858,8 +858,8 @@ export default function Game() {
                     <small>Innings Break · 1st Innings Complete</small>
                     <h2>{firstInn.battedBy === 'user' ? `${userTeam.name} scored ${firstInn.runs}/${firstInn.wickets}` : `${opponent.name} scored ${firstInn.runs}/${firstInn.wickets}`}</h2>
                     <p>{firstInn.battedBy === 'user'
-                        ? `Now switch to Bowling and defend ${firstInn.runs + 1} runs in 2 overs!`
-                        : `Your target is ${firstInn.runs + 1} runs in 2 overs — time to chase it down!`}</p>
+                        ? `Now switch to Bowling and defend ${firstInn.runs + 1} runs in ${totalBalls} balls!`
+                        : `Your target is ${firstInn.runs + 1} runs in ${totalBalls} balls — time to chase it down!`}</p>
                     <div className="tossActions">
                         <button className="action" onClick={startSecondInnings}>
                             {firstInn.battedBy === 'user' ? `Bowl & Defend ${firstInn.runs + 1}` : `Bat & Chase ${firstInn.runs + 1}`}
@@ -868,7 +868,7 @@ export default function Game() {
                     </div>
                 </div>}
 
-                {phase === 'result' && last && setupStep === 'none' && <div role="status" className={'feedback' + (feedbackBad ? ' out' : '')}><b>{feedbackHead}</b>{last.label}</div>}
+                {phase === 'result' && last && (!followsBall(last) || elapsed >= flightTime(last.runs) + 100) && setupStep === 'none' && <div role="status" className={'feedback' + (feedbackBad ? ' out' : '')}><b>{feedbackHead}</b>{last.label}</div>}
 
                 {ended && setupStep === 'none' && <div className="final">
                     <small>{isCup && tournament ? `${tournamentStageLabel(tournament)} · ${userTeam.code} vs ${opponent.code}` : `${userTeam.code} vs ${opponent.code}`}</small>
@@ -897,11 +897,11 @@ export default function Game() {
             <section className="controls">
                 <div className="meter">
                     {isBowl ? <div className="deliveries" role="group" aria-label="Delivery type">
-                        {deliveryList.map(d => <button key={d} className={delivery === d ? 'active' : ''} disabled={phase === 'deliver'} onClick={() => selectDelivery(d)}>
+                        {deliveryList.map(d => <button key={d} className={delivery === d ? 'active' : ''} disabled={phase !== 'ready'} onClick={() => selectDelivery(d)}>
                             {deliveries[d].name}<em>{deliveries[d].speed}</em>
                         </button>)}
-                        <button className={bowlSide === 'left' ? 'active sideBtn' : 'sideBtn'} disabled={phase === 'deliver'} onClick={() => setBowlSide('left')}>Left<em>Over wkt</em></button>
-                        <button className={bowlSide === 'right' ? 'active sideBtn' : 'sideBtn'} disabled={phase === 'deliver'} onClick={() => setBowlSide('right')}>Right<em>Round wkt</em></button>
+                        <button className={bowlSide === 'left' ? 'active sideBtn' : 'sideBtn'} disabled={phase !== 'ready'} onClick={() => setBowlSide('left')}>Left<em>Over wkt</em></button>
+                        <button className={bowlSide === 'right' ? 'active sideBtn' : 'sideBtn'} disabled={phase !== 'ready'} onClick={() => setBowlSide('right')}>Right<em>Round wkt</em></button>
                     </div> : <div className="deliveries shotPicker" role="group" aria-label="Shot direction and power">
                         <button className={shotDir === -1 ? 'active' : ''} onClick={() => setShotDir(-1)}>← Off<em>Cover</em></button>
                         <button className={shotDir === 0 ? 'active' : ''} onClick={() => setShotDir(0)}>↑ Straight<em>Down</em></button>
@@ -933,7 +933,7 @@ export default function Game() {
         {setupStep !== 'none' && <div className="gameModalBackdrop">
             <div key={setupStep} className={'gameModal' + (setupStep === 'bracket' ? ' wide' : '')} role="dialog" aria-modal="true">
                 {setupStep === 'welcome' && <>
-                    <small>Night Box Cricket · Full 2-Innings Match</small>
+                    <small>Stadium Cricket · Full 2-Innings Match</small>
                     <h2>Choose Match Mode</h2>
                     <p className="modalSub">Choose your match settings, then pick a mode.</p>
                     <div className="setupPicks">
@@ -990,7 +990,7 @@ export default function Game() {
                 {setupStep === 'bracket' && tournament && <>
                     <div className="modalTop">
                         <div>
-                            <small>8-Team Box Cricket League & Playoffs · {userTeam.name}</small>
+                            <small>8-Team Stadium Cricket League & Playoffs · {userTeam.name}</small>
                             <h2>{tournament.phase === 'done' ? (cupChampion ? '🏆 Tournament Champions!' : 'Tournament Complete') : tournamentStageLabel(tournament)}</h2>
                         </div>
                         <div className="modalTabs">
@@ -1248,7 +1248,7 @@ export default function Game() {
             <button className="close" aria-label="Close" onClick={() => setPanel(null)}><X /></button>
             <h2>{heading}</h2>
             {panel === 'rules'
-                ? <><p><b>Full 2-Innings Cricket:</b> Both teams play 2 overs (12 balls, 3 wickets). Whatever is scored in the 1st innings sets the real target for the 2nd innings!</p><p><b>Batting:</b> Tap the pitch, press Swing, or hit Space when the marker reaches the green zone. Mistimed edges can be Caught!</p><p><b>Bowling:</b> Aim the target reticle on the pitch, choose Fast/Yorker/Bouncer/Spin and Left/Right of the stumps, and release in the green zone to bowl or get edges caught.</p></>
+                ? <><p><b>Full 2-Innings Cricket:</b> Each side gets {totalBalls} legal balls and {maxWickets} wickets. Whatever is scored in the 1st innings sets the real target for the 2nd innings!</p><p><b>Batting:</b> Read the line before the bounce. Play off-side balls through cover and flick leg-side balls. A yorker is hard to loft. Tap Swing or press Space or Backspace as the ball reaches the bat.</p><p><b>Bowling:</b> Choose a delivery and tap the pitch to aim. Start your run-up and release in the green. Early releases land fuller, late ones shorter. Vary your deliveries to keep the batter guessing.</p></>
                 : <p>{panel === 'reset' ? 'Restart this match from the Coin Toss?' : `${battingTeam.code} ${runs}/${wickets} · ${left} balls left.`}</p>}
             <button className="action" onClick={() => panel === 'reset' ? resetCurrentMatch() : setPanel(null)}>{panel === 'reset' ? 'Restart' : 'Resume'}</button>
         </dialog>

@@ -1,3 +1,4 @@
+import {terraceRise} from './flight'
 import {Fielder} from './players'
 import { memo } from 'react'
 
@@ -25,7 +26,6 @@ function Tower({ x, flip, lit = true }: { x: number, flip?: boolean, lit?: boole
     </g>
 }
 
-// 3D cylindrical shaded limb segment (dark outer contour + volumetric core + floodlight specular highlight)
 export const Ground = memo(function Ground({ hideBattingGuides = false, batColor = '#2563eb', bowlColor = '#ea580c', cheer = false, theme = 'night' }: { hideBattingGuides?: boolean, batColor?: string, bowlColor?: string, cheer?: boolean, theme?: 'night' | 'sunset' | 'day' }) {
     const isDay = theme === 'day'
     const isSunset = theme === 'sunset'
@@ -40,23 +40,22 @@ export const Ground = memo(function Ground({ hideBattingGuides = false, batColor
             ? ['#206944', '#2c8252', '#216b43', '#124228']
             : ['#1c6141', '#267a50', '#1d6541', '#103d27']
     const fanColors = [batColor, bowlColor, '#e2e8f0', '#38bdf8', '#facc15', '#f472b6', '#94a3b8', '#4ade80']
-    const backRow = Array.from({ length: 42 }, (_, i) => ({
-        x: 156 + i * 21.6 + ((i * 7) % 5) - 2,
+    const backRow = Array.from({ length: 57 }, (_, i) => ({
+        x: 6 + i * 21.6 + ((i * 7) % 5) - 2,
         y: 138 + (i % 3) * 2.2,
         c: fanColors[(i * 5 + 3) % fanColors.length],
         s: .82 + (i % 3) * .06,
         arm: i % 4 === 0,
         flash: i % 9 === 2,
     }))
-    const frontRow = Array.from({ length: 38 }, (_, i) => ({
-        x: 162 + i * 23.6 + ((i * 11) % 6) - 3,
+    const frontRow = Array.from({ length: 52 }, (_, i) => ({
+        x: 3 + i * 23.6 + ((i * 11) % 6) - 3,
         y: 149 + (i % 2) * 1.5,
         c: fanColors[(i * 3) % fanColors.length],
         s: .94 + (i % 3) * .05,
         arm: i % 3 === 0,
         flag: i % 11 === 4,
     }))
-    const sideFans = [16, 44, 72, 102, 126]
     return <>
         <defs>
             <linearGradient id="sky" x2="0" y2="1">
@@ -128,9 +127,16 @@ export const Ground = memo(function Ground({ hideBattingGuides = false, batColor
                 <stop offset="0" stopColor="#131d30" />
                 <stop offset="1" stopColor="#0a101c" />
             </linearGradient>
-            <pattern id="mesh" width="14" height="14" patternUnits="userSpaceOnUse">
-                <path d="M0 0L14 14M0 14L14 0" stroke="#0c1220" strokeOpacity=".38" strokeWidth=".8" />
-                <path d="M0 0L14 14" stroke="#b8d4ff" strokeOpacity=".07" strokeWidth=".5" />
+            <pattern id="stadiumFans" width="96" height="24" patternUnits="userSpaceOnUse">
+                <rect width="96" height="24" fill="#192441"/>
+                {Array.from({length: 24}, (_,i) => {
+                    const x = i%12*8 + (i<12 ? 2 : 6), y = (i<12 ? 4 : 16) + (i*7)%3
+                    return <g key={i} transform={`translate(${x} ${y})`}>
+                        <path d="M-3 6Q-4 -1 0 0Q4 -1 3 6" fill={fanColors[(i*5+Math.floor(i/5))%8]} opacity=".88"/>
+                        <circle cy="-1.5" r="2.2" fill={i%3 ? '#bd7951' : '#f2b483'}/>
+                        <path d="M-2 -2Q0 -6 2 -2" fill="#121827"/>
+                    </g>
+                })}
             </pattern>
             <pattern id="turfGrain" width="24" height="18" patternUnits="userSpaceOnUse">
                 <path d="M2 4h3M11 9h4M18 3h2M6 14h3M15 15h4" stroke="#09291a" strokeOpacity=".22" strokeWidth="1" />
@@ -235,7 +241,9 @@ export const Ground = memo(function Ground({ hideBattingGuides = false, batColor
         </defs>
 
         {/* Dynamic Sky: Night stars / Golden Sunset sun / Bright Day clouds */}
+        <rect y="-300" width="1200" height="301" fill={skyStops[0]} />
         <rect width="1200" height="196" fill="url(#sky)" />
+        {theme==='night' && Array.from({length:62},(_,i)=><circle key={i} cx={(i*379)%1200} cy={-5-(i*83)%274} r={i%5===0?1.2:.6} fill="#dbeafe" opacity=".7"/>)}
         {!isDay && <rect width="1200" height="196" fill="url(#horizonGlow)" />}
         {isSunset && <>
             <circle cx="720" cy="116" r="36" fill="#ffe08a" opacity=".92" />
@@ -271,24 +279,44 @@ export const Ground = memo(function Ground({ hideBattingGuides = false, batColor
         <Tower x={165} lit={!isDay} />
         <Tower x={1035} flip lit={!isDay} />
 
-        {/* Back enclosure wall & expansive wide turf base */}
-        <path fill="url(#wallBack)" d="M0 143H1200V220H0z" />
+        {/* Outfield */}
         <rect y="182" width="1200" height="368" fill="url(#grass)" />
+        {hideBattingGuides && <g>
+            {/* Continue the bowler's view past the near crease to the home stands. */}
+            <rect y="549" width="1200" height="340" fill={grassStops[3]} />
+            {Array.from({length: 8}, (_, i) => <path key={i}
+                d={`M${600+(i-4)*198} 550h99l${(i-3.5)*146} 335h-172Z`}
+                fill="#2f8c5e" opacity=".15" />)}
+            <rect y="550" width="1200" height="335" fill="url(#turfGrain)" />
+            <path d="M0 760.8Q600 919.2 1200 760.8" fill="none" stroke="white" strokeWidth="9"/>
+            <path d="M0 760.8Q600 919.2 1200 760.8" fill="none" stroke="#ec315d" strokeWidth="9" strokeDasharray="44 44"/>
+            <path d="M0 789Q600 947 1200 789V1150H0Z" fill="#142341"/>
+            <path d="M0 810Q600 968 1200 810" fill="none" stroke={batColor} strokeWidth="34"/>
+            <path d="M0 831Q600 989 1200 831V1150H0Z" fill="url(#stadiumFans)" />
+            {Array.from({length: 4}, (_, i) => <path key={i}
+                d={`M0 ${831+i*70}q600 158 1200 0`} fill="none" stroke="#13233c" strokeWidth="7" />)}
+        </g>}
         {Array.from({ length: 24 }, (_, i) => <path key={i} fill={i % 2 === 0 ? '#0d3b25' : '#2f8c5e'} opacity={i % 2 === 0 ? '.18' : '.11'}
             d={`M${(i - 12) * 56 + 600} 182h28L${(i - 12) * 198 + 699} 550h-99z`} />)}
         <rect y="182" width="1200" height="368" fill="url(#turfGrain)" />
         <ellipse cx="600" cy="320" rx="640" ry="235" fill="url(#turfLight)" />
         <ellipse cx="600" cy="368" rx="445" ry="138" fill="none" stroke="#edf7ef" strokeWidth="2.2" strokeDasharray="10 9" opacity=".32" />
 
-        {/* Wide Box Cricket Arena Cage Structure */}
-        <path fill="#0b1120" d="M0 140L140 149H1060L1200 140V550L1060 188H140L0 550Z" />
-
-        {/* Spectators watching outside the box cricket netting (back stands + left/right walkways) */}
+        {/* Two seating decks, a cantilever canopy and illuminated ribbon boards. */}
+        <path d="M0 119.2Q600 -39.2 1200 119.2V266.2Q600 107.8 0 266.2Z" fill="#0e1930"/>
+        <path d="M0 133.2Q600 -25.2 1200 133.2V240.2Q600 81.8 0 240.2Z" fill="url(#stadiumFans)"/>
+        <path d="M0 114.2Q600 -44.2 1200 114.2L1200 143.2Q600 -15.2 0 143.2Z" fill={isDay?'#64748b':'#243654'} stroke="#91abd2" strokeWidth="1.4"/>
+        {Array.from({length:40},(_,i)=>{
+            const x=i*30
+            return <path key={i} d={`M${x} ${35+terraceRise(x)}l${(600-x)*.03} 28`} stroke="#0c182a" strokeWidth="2"/>
+        })}
+        <path d="M0 142.2Q600 -16.2 1200 142.2" stroke="#e6f6ff" strokeWidth="3" strokeDasharray="23 7" fill="none"/>
+        <path d="M0 184.2Q600 25.8 1200 184.2" stroke="#0a142b" strokeWidth="17" fill="none"/>
+        <path d="M0 184.2Q600 25.8 1200 184.2" stroke={batColor} strokeWidth="10" fill="none"/>
+        <path d="M0 184.2Q600 25.8 1200 184.2" stroke="#d9f99d" strokeWidth="2" strokeDasharray="64 22" fill="none"/>
         <g className={cheer ? 'crowdCheering' : undefined} aria-hidden="true">
-            {/* Back-row terrace rail & dim crowd depth */}
-            <rect x="142" y="130" width="916" height="22" fill="#0d1426" opacity=".78" />
             <g opacity=".74">
-                {backRow.map((f, i) => <g key={'br' + i} transform={`translate(${f.x} ${f.y}) scale(${f.s})`}>
+                {backRow.map((f, i) => <g key={'br' + i} transform={`translate(${f.x} ${f.y+terraceRise(f.x)}) scale(${f.s})`}>
                     <path d="M-7 10Q-8 -2 0 -4Q8 -2 7 10Z" fill={f.c} />
                     <circle cy="-8.5" r="4.2" fill="#9e6346" />
                     <path d="M-4.3 -9.5Q0 -14 4.3 -9.5Z" fill="#14111c" />
@@ -296,9 +324,9 @@ export const Ground = memo(function Ground({ hideBattingGuides = false, batColor
                     {cheer && f.flash && <circle cx="10" cy="-14" r="2.6" fill="#fffef0" opacity=".92" />}
                 </g>)}
             </g>
-            {/* Front-row spectators leaning against the outer back netting */}
+            {/* Front-row spectators at the railing */}
             <g opacity=".92">
-                {frontRow.map((f, i) => <g key={'fr' + i} transform={`translate(${f.x} ${f.y}) scale(${f.s})`}>
+                {frontRow.map((f, i) => <g key={'fr' + i} transform={`translate(${f.x} ${f.y+terraceRise(f.x)}) scale(${f.s})`}>
                     <path d="M-8 10Q-9 -3 0 -5Q9 -3 8 10Z" fill={f.c} stroke="#090e1c" strokeWidth=".7" />
                     <circle cy="-9.5" r="4.6" fill="#b87450" />
                     <path d="M-4.8 -10.5Q0 -15.5 4.8 -10.5Z" fill="#171421" />
@@ -309,55 +337,16 @@ export const Ground = memo(function Ground({ hideBattingGuides = false, batColor
                     </g>}
                 </g>)}
             </g>
-            {/* Left & Right outer walkway spectators leaning over the side walls */}
-            {[0, 1].map(k => <g key={'sw' + k} transform={k ? 'translate(1200 0) scale(-1 1)' : ''} opacity=".88">
-                {sideFans.map((sx, idx) => {
-                    const sy = 123 + (sx / 140) * 27
-                    const sc = 1.15 - (sx / 140) * .25
-                    const col = fanColors[(idx * 2 + k) % fanColors.length]
-                    return <g key={sx} transform={`translate(${sx} ${sy}) scale(${sc})`}>
-                        <path d="M-8 12Q-9 -3 0 -5Q9 -3 8 12Z" fill={col} stroke="#090e1c" strokeWidth=".7" />
-                        <circle cy="-10" r="4.8" fill="#a86848" />
-                        <path d="M-5 -11Q0 -16 5 -11Z" fill="#14111c" />
-                        {cheer && <path d="M-7 0L-11 -14M7 0L11 -14" stroke={col} strokeWidth="2.6" strokeLinecap="round" />}
-                    </g>
-                })}
-            </g>)}
         </g>
-
-        <path d="M0 0H1200V149L1060 150H140L0 149Z" fill="url(#mesh)" />
-        <path d="M140 150H1060" stroke="#364666" strokeWidth="3.5" />
-        <path d="M140 188H1060" stroke="#8ec43b" strokeWidth="2.6" opacity=".88" />
-
-        {[0, 1].map(k => <g key={k} transform={k ? 'translate(1200 0) scale(-1 1)' : ''}>
-            <path d="M0 0H140V150L0 475Z" fill="url(#mesh)" />
-            <path d="M0 122L140 150V188L0 540Z" fill="url(#wallLeft)" />
-            <path d="M0 122L140 150" stroke="#475b80" strokeWidth="2.5" fill="none" />
-            <path d="M0 540L140 188" stroke="#9ad145" strokeWidth="3" fill="none" opacity=".84" />
-            <path d="M12 292L108 188" stroke="#38bdf8" strokeWidth="2" opacity=".32" />
-            <path d="M12 316L108 202" stroke="#a3e635" strokeWidth="2" opacity=".26" />
-            {[42, 95, 140].map(x => {
-                const bottom = 540 - x * 2.514
-                return <g key={x}>
-                    <rect x={x - 3.5} y="0" width="7" height={bottom} fill="url(#steel)" />
-                    <ellipse cx={x} cy={bottom} rx="7" ry="2.2" fill="#060c14" opacity=".5" />
-                </g>
-            })}
-            <path d="M62 385L188 208H390" stroke="#edf7ef" strokeWidth="2.2" fill="none" opacity=".42" />
-        </g>)}
-
-        <path stroke="#1a2238" strokeWidth="2.2" d="M0 14Q75 48 140 26Q600 84 1060 26Q1125 48 1200 14" fill="none" />
-        <path stroke="#6c80a8" strokeWidth=".7" opacity=".4" d="M0 13Q75 47 140 25Q600 83 1060 25Q1125 47 1200 13" fill="none" />
-        <rect x="352" y="0" width="5" height="150" fill="url(#steel)" />
-        <rect x="843" y="0" width="5" height="150" fill="url(#steel)" />
-
-        {[300, 600, 900].map((x, i) => <g key={x} transform={`translate(${x} 169)`}>
-            <rect x="-66" y="-15" width="132" height="30" rx="4" fill="#0d1322" stroke={i === 1 ? '#a3e635' : '#3b82f6'} strokeWidth="1.5" />
-            <rect x="-62" y="-11" width="124" height="22" rx="2.5" fill={i === 1 ? '#1a2e12' : '#132242'} />
-            <text textAnchor="middle" y="8" fontSize="23" fill={i === 1 ? '#c6fa50' : '#93c5fd'} fontWeight="800" fontStyle="italic" letterSpacing="1">{i === 1 ? '6' : '4'}</text>
-            <text textAnchor="middle" x="-39" y="4.5" fontSize="8" fill="#94a3b8" fontWeight="700" opacity=".6">ZONE</text>
-            <text textAnchor="middle" x="40" y="4.5" fontSize="8" fill="#94a3b8" fontWeight="700" opacity=".6">RUNS</text>
-        </g>)}
+        <path id="ribbon" d="M0 252.2Q600 93.8 1200 252.2" stroke="#102654" strokeWidth="27" fill="none"/>
+        <path d="M0 239.2Q600 80.8 1200 239.2" fill="none" stroke="#77c5ff" strokeWidth="2"/>
+        <text fill="#e1f5ff" fontSize="14" fontWeight="700" letterSpacing="2">
+            <textPath href="#ribbon" startOffset="1%">{Array.from({length:10},(_,i)=>
+                <tspan key={i} dy={i===0?5:0} fill={i%2?'#c6fa50':'white'}>{cheer?'✦  BOUNDARY  ✦   ':'◆  STADIUM XI   '}</tspan>)}</textPath>
+        </text>
+        <path d="M0 274.2Q600 115.8 1200 274.2" fill="none" stroke="#153e2c" strokeWidth="8"/>
+        <path d="M0 272.2Q600 113.8 1200 272.2" fill="none" stroke="white" strokeWidth="5"/>
+        <path d="M0 272.2Q600 113.8 1200 272.2" fill="none" stroke="#ec315d" strokeWidth="5" strokeDasharray="25 25"/>
 
         {/* Cricket Pitch Mat & Clay Surface */}
         <path d="M545 221H655L804 550H396Z" fill="url(#pitchEdge)" />

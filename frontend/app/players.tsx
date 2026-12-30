@@ -64,14 +64,14 @@ function Player({x,y,scale,flip,...pose}:Pose&{x:number,y:number,scale:number,fl
  </g>
 }
 
-type BatProps={angle:number,leftHanded:boolean,color:string}
-export function Batter({angle,leftHanded,color}:BatProps){
+type BatProps={shift:number,angle:number,leftHanded:boolean,color:string}
+export function Batter({angle,leftHanded,color,shift}:BatProps){
  return <Player role="bat" back color={color} phase={Math.round(angle/3)*3} follow={0}
-  x={leftHanded?659:541} y={510} scale={.89} flip={leftHanded}/>
+  x={(leftHanded?659:541)+shift} y={510} scale={.89} flip={leftHanded}/>
 }
-export function BatterFar({angle,leftHanded,color}:BatProps){
+export function BatterFar({angle,leftHanded,color,shift}:BatProps){
  return <Player role="bat" back={false} color={color} phase={Math.round(angle/3)*3} follow={0}
-  x={leftHanded?626:574} y={240} scale={.37} flip={leftHanded}/>
+  x={(leftHanded?626:574)+shift} y={240} scale={.37} flip={leftHanded}/>
 }
 
 type BowlProps={phase:number,follow:number,leftArm:boolean,color:string}

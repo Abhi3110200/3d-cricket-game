@@ -6,8 +6,8 @@ import '@fontsource/barlow/latin-700.css'
 import './style.css'
 
 export const metadata = {
-  title: 'Box Cricket | Night Chase',
-  description: 'Time your shots and bowling in a full 2-innings box cricket match & 8-team tournament.'
+  title: 'Stadium XI | 3D Cricket',
+  description: 'Time your shots and bowling in a full 2-innings stadium cricket match & 8-team tournament.'
 }
 
 export const viewport: Viewport = {
