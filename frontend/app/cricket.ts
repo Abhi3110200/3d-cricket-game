@@ -166,29 +166,33 @@ export function bowlDelivery(releaseProgress:number,delivery:DeliveryType,ballIn
   return {runs:4,wicket:false,label:'Punished for 4!',direction}
  }
  const isNoBall=releaseProgress>=1.09
- return {runs:6,wicket:false,label:isNoBall?'NO BALL · 6 + FREE HIT!':'Wayward · 6!',direction:0,noBall:isNoBall}
+ return {runs:6,wicket:false,label:isNoBall?'NO BALL · 6 + 1 · FREE HIT!':'Wayward · 6!',direction:0,noBall:isNoBall}
+}
+
+// Shot.runs is the batter's score. The no-ball penalty belongs to the team.
+function deliveryRuns(shot:Shot){return shot.runs+(shot.noBall?1:0)}
+
+function inningsTotals(history:Shot[],totalBalls=balls){
+ const runs=history.reduce((total,hit)=>total+deliveryRuns(hit),0)
+ const wickets=history.filter(hit=>hit.wicket).length
+ const left=totalBalls-history.filter(hit=>!hit.noBall).length
+ return {runs,wickets,left}
 }
 
 export function firstInningsScore(history:Shot[],totalBalls=balls,maxWickets=lives){
- const runs=history.reduce((total,hit)=>total+hit.runs,0)
- const wickets=history.filter(hit=>hit.wicket).length
- const left=totalBalls-history.length
+ const {runs,wickets,left}=inningsTotals(history,totalBalls)
  const finished=wickets>=maxWickets||left===0
  return {runs,wickets,left,finished,targetToSet:runs+1}
 }
 
 export function score(history:Shot[],matchTarget=target,totalBalls=balls,maxWickets=lives){
- const runs=history.reduce((total,hit)=>total+hit.runs,0)
- const wickets=history.filter(hit=>hit.wicket).length
- const left=totalBalls-history.length
+ const {runs,wickets,left}=inningsTotals(history,totalBalls)
  const won=runs>=matchTarget
  return {runs,wickets,left,won,finished:won||wickets>=maxWickets||left===0,need:Math.max(0,matchTarget-runs)}
 }
 
 export function bowlScore(history:Shot[],matchTarget=target,totalBalls=balls,maxWickets=lives){
- const runs=history.reduce((total,hit)=>total+hit.runs,0)
- const wickets=history.filter(hit=>hit.wicket).length
- const left=totalBalls-history.length
+ const {runs,wickets,left}=inningsTotals(history,totalBalls)
  const lost=runs>=matchTarget
  const won=!lost&&(wickets>=maxWickets||left===0)
  return {runs,wickets,left,won,finished:won||lost,need:Math.max(0,matchTarget-runs)}
@@ -198,6 +202,7 @@ export function commentary(shot:Shot|undefined,batTeam:string,bowlTeam:string,de
  if(!shot)return `${batTeam} at the crease — ${bowlTeam} steaming in under the floodlights.`
  if(shot.wicket&&shot.caught)return `EDGED AND TAKEN! Sharp catch by ${bowlTeam} off the ${delivery} delivery!`
  if(shot.wicket)return `TIMBER! ${bowlTeam} shatters the stumps — huge breakthrough!`
+ if(shot.noBall)return `No ball! ${shot.runs} off the bat + 1 extra. Free hit next.`
  if(shot.runs===6)return `MASSIVE SIX! ${batTeam} launches it clean into the back 6-zone net!`
  if(shot.runs===4)return `CRACKED FOR FOUR! Races across the wide turf to the boundary wall!`
  if(shot.runs===2)return `Good placement into the gap — ${batTeam} hustles back for two.`
@@ -231,13 +236,17 @@ export function buildInningsCard(history:Shot[],batTeam:Team,bowlTeam:Team,custo
   return batters[i]
  }
  if(history.length>0)ensureBatter(0)
- history.forEach((shot,idx)=>{
-  const overIdx=Math.floor(idx/6)
+ const overLogs:Shot[][]=[]
+ let legalBalls=0
+ history.forEach(shot=>{
+  const overIdx=Math.floor(legalBalls/6)
+  if(!overLogs[overIdx])overLogs[overIdx]=[]
+  overLogs[overIdx].push(shot)
   const bName=sqBowl[overIdx%sqBowl.length]
   let bRow=bowlerMap.get(bName)
   if(!bRow){bRow={name:bName,balls:0,runs:0,wickets:0};bowlerMap.set(bName,bRow)}
-  bRow.balls++
-  bRow.runs+=shot.runs
+  if(!shot.noBall){legalBalls++;bRow.balls++}
+  bRow.runs+=deliveryRuns(shot)
   const cur=ensureBatter(batIdx)
   cur.balls++
   cur.runs+=shot.runs
@@ -250,11 +259,8 @@ export function buildInningsCard(history:Shot[],batTeam:Team,bowlTeam:Team,custo
    batIdx++
   }
  })
- const overLogs:Shot[][]=[]
- for(let i=0;i<history.length;i+=6)overLogs.push(history.slice(i,i+6))
- const runs=history.reduce((s,h)=>s+h.runs,0)
- const wickets=history.filter(h=>h.wicket).length
- return {batTeam,bowlTeam,runs,wickets,balls:history.length,batters,bowlers:Array.from(bowlerMap.values()),overLogs}
+ const {runs,wickets}=inningsTotals(history)
+ return {batTeam,bowlTeam,runs,wickets,balls:legalBalls,batters,bowlers:Array.from(bowlerMap.values()),overLogs}
 }
 
 export type BatterLeader={name:string,team:Team,runs:number,balls:number,fours:number,sixes:number}

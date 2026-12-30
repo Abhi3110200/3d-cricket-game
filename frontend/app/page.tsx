@@ -377,12 +377,13 @@ export default function Game() {
     const last = history[history.length - 1]
     const progress = isBowl ? (phase === 'aim' ? elapsed / aimDuration : phase === 'deliver' ? elapsed / duration : -1) : (elapsed - windup) / duration
     const marker = phase === 'result' || phase === 'deliver' ? impact.current : progress
-    const over = Math.floor(history.length / 6) + '.' + history.length % 6
-    const crr = history.length > 0 ? ((runs / history.length) * 6).toFixed(1) : '0.0'
+    const legalBalls = totalBalls - left
+    const over = Math.floor(legalBalls / 6) + '.' + legalBalls % 6
+    const crr = legalBalls > 0 ? ((runs / legalBalls) * 6).toFixed(1) : '0.0'
     const rrr = innings === 2 && left > 0 && need > 0 ? ((need / left) * 6).toFixed(1) : null
     const fours = history.filter(h => h.runs === 4).length
     const sixes = history.filter(h => h.runs === 6).length
-    const strikeRate = history.length > 0 ? Math.round((runs / history.length) * 100) : 0
+    const strikeRate = history.length > 0 ? Math.round(history.reduce((sum, shot) => sum + shot.runs, 0) * 100 / history.length) : 0
     const ready = phase === 'ready'
     const ended = phase === 'end'
     const battingTeam = isBowl ? opponent : userTeam
@@ -401,12 +402,16 @@ export default function Game() {
     const batLineup = effectiveSquads[battingTeam.id]?.batters ?? squads[battingTeam.id]?.batters ?? ['Batter 1']
     const bowlLineup = effectiveSquads[bowlingTeam.id]?.bowlers ?? squads[bowlingTeam.id]?.bowlers ?? ['Bowler 1']
     const strikerName = batLineup[wickets % batLineup.length]
-    const bowlerName = bowlLineup[Math.floor(history.length / 6) % bowlLineup.length]
+    const overIndex = Math.floor((legalBalls - (phase === 'result' && last && !last.noBall ? 1 : 0)) / 6)
+    const bowlerName = bowlLineup[overIndex % bowlLineup.length]
     const strikerHand = getBatHand(strikerName)
     const bowlerArm = getBowlArm(bowlerName)
     const batterLeft = strikerHand === 'LHB'
     const bowlerLeft = bowlerArm === 'LA'
     const liveCard = buildInningsCard(history, battingTeam, bowlingTeam, effectiveSquads)
+    const currentOver = liveCard.overLogs[overIndex] ?? []
+    const countedShots = currentOver.filter(shot => !shot.noBall)
+    const noBalls = currentOver.length - countedShots.length
     const liveCommentary = commentary(last, battingTeam.code, bowlingTeam.code, delivery)
     const speedKmh = isBowl ? deliveries[delivery].speed : `${Math.round(166 - (duration - 1150) * .055)} km/h`
     let sixStreak = 0
@@ -764,7 +769,7 @@ export default function Game() {
 
     const heading = panel === 'rules' ? 'How to play' : panel === 'reset' ? 'Restart match?' : 'Match paused'
     const feedbackBad = last ? (isBowl ? !last.wicket && last.runs >= 4 : last.wicket) : false
-    const feedbackHead = last ? (last.wicket ? (last.caught ? 'CAUGHT!' : isBowl ? 'WICKET!' : 'OUT') : last.runs === 0 ? 'DOT' : '+' + last.runs) : ''
+    const feedbackHead = last ? (last.wicket ? (last.caught ? 'CAUGHT!' : isBowl ? 'WICKET!' : 'OUT') : last.noBall ? '+' + (last.runs + 1) : last.runs === 0 ? 'DOT' : '+' + last.runs) : ''
     const meterHint = isBowl
         ? (ready ? 'Aim target on pitch & bowl' : phase === 'aim' ? 'Hit green to release!' : phase === 'deliver' ? 'Ball in flight…' : phase === 'break' ? 'Innings break' : ended ? 'Match complete' : last?.label ?? '')
         : (ready ? 'Aim for the green' : phase === 'bowl' ? progress < 0 ? 'Get ready…' : progress < .69 ? 'Watch the ball' : 'Swing now!' : phase === 'break' ? 'Innings break' : ended ? 'Match complete' : last?.label ?? '')
@@ -866,7 +871,7 @@ export default function Game() {
                 {ended && setupStep === 'none' && <div className="final">
                     <small>{isCup && tournament ? `${tournamentStageLabel(tournament)} · ${userTeam.code} vs ${opponent.code}` : `${userTeam.code} vs ${opponent.code}`}</small>
                     <h1>{cupChampion ? '🏆 Cup Champions!' : matchTied ? 'Match Tied!' : matchWon ? 'You Win!' : isCup && tournament?.phase === 'done' ? 'Eliminated!' : 'Match Lost'}</h1>
-                    <p>{firstInn ? `1st Inn: ${firstInn.runs}/${firstInn.wickets} · 2nd Inn: ${runs}/${wickets}` : `${runs}/${wickets} in ${history.length} balls`}</p>
+                    <p>{firstInn ? `1st Inn: ${firstInn.runs}/${firstInn.wickets} · 2nd Inn: ${runs}/${wickets}` : `${runs}/${wickets} in ${legalBalls} balls`}</p>
                     {potm && <div className="potmBadge">🏅 Player of the Match: <b>{potm.name}</b> ({potm.team.code}) · {potm.stat}</div>}
                     <div className="matchStatsRow">
                         <span>4s: <b>{fours}</b></span>
@@ -912,10 +917,9 @@ export default function Game() {
             </section>
         </div>
         <footer>
-            <div className="overs"><small>This over</small>
+            <div className="overs"><small>This over{noBalls > 0 && ` · ${noBalls} NB`}</small>
                 {Array.from({ length: 6 }, (_, i) => {
-                    const overStart = Math.floor((history.length - (history.length > 0 && history.length % 6 === 0 && phase === 'result' ? 1 : 0)) / 6) * 6
-                    const hit = history[overStart + i]
+                    const hit = countedShots[i]
                     const cls = !hit ? '' : hit.wicket ? (isBowl ? 'green' : 'red') : hit.runs >= 4 ? (isBowl ? 'red' : 'green') : 'scored'
                     return <span key={i} className={cls}>{hit ? hit.wicket ? 'W' : hit.runs : '·'}</span>
                 })}
@@ -1158,7 +1162,7 @@ export default function Game() {
                             <div><span className="miniBadge" style={{ background: card.batTeam.color }}>{card.batTeam.code}</span><b>{card.batTeam.name}</b><em>{label}</em></div>
                             <strong>{card.runs}/{card.wickets} <i>({Math.floor(card.balls / 6)}.{card.balls % 6} ov)</i></strong>
                         </div>
-                        {card.balls === 0 ? <p className="emptyStat">No balls bowled yet in this innings.</p> : <>
+                        {card.overLogs.length === 0 ? <p className="emptyStat">No balls bowled yet in this innings.</p> : <>
                             <table className="pointsTable">
                                 <thead><tr><th>Batter</th><th>Dismissal</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead>
                                 <tbody>
@@ -1184,7 +1188,7 @@ export default function Game() {
                                 <div className="overLogRow">
                                     {card.overLogs.map((ov, oi) => <div key={oi} className="overChip">
                                         <small>Ov {oi + 1}</small>
-                                        {ov.map((s, si) => <span key={si} className={s.wicket ? 'w' : s.runs >= 4 ? 'b' : ''}>{s.wicket ? 'W' : s.runs}</span>)}
+                                        {ov.map((s, si) => <span key={si} className={s.wicket ? 'w' : s.runs >= 4 ? 'b' : ''}>{s.noBall ? `${s.runs}nb` : s.wicket ? 'W' : s.runs}</span>)}
                                     </div>)}
                                 </div>
                                 <div className="wagonWrap" title="Wagon Wheel">

@@ -42,6 +42,35 @@ test('bowling mode loses if AI reaches target and wins if defended for 12 balls'
  assert.equal(bowlScore(Array(12).fill(dotBall)).won,true)
  assert.equal(bowlScore(Array(12).fill(dotBall)).finished,true)
 })
+test('consecutive no-balls after five legal deliveries keep the same bowler and free hit',()=>{
+ const dot=bowlDelivery(contact+.09,'fast',0)
+ const nb=bowlDelivery(1.1,'fast',5)
+ const repeat=bowlDelivery(1.1,'fast',6,undefined,undefined,true)
+ const shots=[...Array(5).fill(dot),nb,repeat]
+ for(const state of [firstInningsScore(shots,6),score(shots,20,6),bowlScore(shots,20,6)]){
+  assert.equal(state.left,1)
+  assert.equal(state.finished,false)
+  assert.equal(state.runs,14)
+ }
+ const free=bowlDelivery(contact,'yorker',7,undefined,undefined,repeat.noBall)
+ assert.equal(free.wicket,false)
+ shots.push(free)
+ assert.equal(firstInningsScore(shots,6).finished,true)
+ assert.equal(bowlScore(shots,20,6).won,true)
+ const card=buildInningsCard([...shots,dot],teams[0],teams[1])
+ assert.equal(card.balls,7)
+ assert.deepEqual(card.overLogs.map(over=>over.length),[8,1])
+ assert.deepEqual(card.bowlers.map(b=>b.balls),[6,1])
+ assert.equal(card.bowlers[0].runs,14)
+ assert.equal(card.batters[0].runs,12)
+})
+test('no-ball extra can win a chase without using a legal delivery',()=>{
+ const nb=bowlDelivery(1.1,'fast',0)
+ assert.equal(score([nb],7,6).won,true)
+ assert.equal(bowlScore([nb],7,6).finished,true)
+ assert.equal(bowlScore([nb],7,6).left,6)
+ assert.equal(buildInningsCard([nb],teams[0],teams[1]).balls,0)
+})
 test('mistimed swings and bouncers can result in Caught dismissals',()=>{
  const batCatch=swing(contact+.28)
  assert.equal(batCatch.wicket,true)
